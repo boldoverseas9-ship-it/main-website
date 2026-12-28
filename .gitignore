@@ -1,0 +1,8 @@
+﻿booking-config.php
+.env
+.env.*
+*.bak
+*.log
+*.zip
+.DS_Store
+Thumbs.db

@@ -1,0 +1,22 @@
+{
+  "name": "Bold Overseas",
+  "short_name": "Bold Overseas",
+  "description": "Overseas education, test preparation, education loans and student visa guidance in Hyderabad.",
+  "start_url": "/",
+  "display": "browser",
+  "background_color": "#ffffff",
+  "theme_color": "#0b3b7a",
+  "lang": "en-IN",
+  "icons": [
+    {
+      "src": "/favicon.png",
+      "sizes": "128x128",
+      "type": "image/png"
+    },
+    {
+      "src": "/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    }
+  ]
+}

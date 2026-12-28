@@ -1,0 +1,20 @@
+User-agent: *
+Allow: /
+Allow: /favicon.png
+Allow: /images/
+Allow: /_ext/
+Allow: /custom/
+Disallow: /api/
+Disallow: /404
+Disallow: /404.html
+
+User-agent: Googlebot
+Allow: /
+Allow: /favicon.png
+
+User-agent: Googlebot-Image
+Allow: /
+Allow: /favicon.png
+Allow: /images/
+
+Sitemap: https://www.boldoverseas.com/sitemap.xml
