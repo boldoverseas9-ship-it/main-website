@@ -13,70 +13,12 @@
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 
-  // ------------------------------------------------------------ analytics hook architecture (disabled by default until client approves IDs & consent)
-  const ANALYTICS = (window.BO_ANALYTICS = Object.assign({
-    enabled: false,
-    ga4MeasurementId: "",
-    gtmId: "",
-    clarityId: "",
-    consentRequired: true,
-    consentGranted: false,
-  }, window.BO_ANALYTICS || {}));
-  let analyticsLoaded = false;
-  function loadAnalytics() {
-    if (analyticsLoaded || !ANALYTICS.enabled) return;
-    if (ANALYTICS.consentRequired && !ANALYTICS.consentGranted) return;
-    analyticsLoaded = true;
-    const gaId = String(ANALYTICS.ga4MeasurementId || "").trim();
-    const gtmId = String(ANALYTICS.gtmId || "").trim();
-    const clId = String(ANALYTICS.clarityId || "").trim();
-    if (/^GTM-[A-Z0-9]+$/i.test(gtmId)) {
-      window.dataLayer = window.dataLayer || [];
-      window.dataLayer.push({ "gtm.start": Date.now(), event: "gtm.js" });
-      const s = document.createElement("script");
-      s.async = true;
-      s.src = `https://www.googletagmanager.com/gtm.js?id=${encodeURIComponent(gtmId)}`;
-      document.head.appendChild(s);
-    } else if (/^G-[A-Z0-9]+$/i.test(gaId)) {
-      window.dataLayer = window.dataLayer || [];
-      window.gtag = function () { window.dataLayer.push(arguments); };
-      window.gtag("js", new Date());
-      window.gtag("config", gaId, { anonymize_ip: true });
-      const s = document.createElement("script");
-      s.async = true;
-      s.src = `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(gaId)}`;
-      document.head.appendChild(s);
-    }
-    if (/^[a-z0-9]{6,20}$/i.test(clId)) {
-      window.clarity = window.clarity || function () { (window.clarity.q = window.clarity.q || []).push(arguments); };
-      const s = document.createElement("script");
-      s.async = true;
-      s.src = `https://www.clarity.ms/tag/${encodeURIComponent(clId)}`;
-      document.head.appendChild(s);
-    }
+  // ------------------------------------------------------------ analytics bridge (single loader lives in /custom/analytics.js)
+  const ANALYTICS = (window.BO_ANALYTICS = window.BO_ANALYTICS || { enabled: false, consentRequired: true, consentGranted: false });
+  function trackEvent(eventName, params = {}, opts = {}) {
+    if (typeof ANALYTICS.track === "function") return ANALYTICS.track(eventName, params, opts);
+    return false;
   }
-  window.BO_ANALYTICS.load = loadAnalytics;
-  function trackEvent(eventName, params = {}) {
-    if (!ANALYTICS.enabled) return;
-    if (ANALYTICS.consentRequired && !ANALYTICS.consentGranted) return;
-    loadAnalytics();
-    const safeParams = {};
-    for (const [k, v] of Object.entries(params)) {
-      if (typeof v === "string" && (/@/.test(v) || /\+?\d{8,}/.test(v))) continue; // never send PII
-      safeParams[k] = v;
-    }
-    if (typeof window.gtag === "function") window.gtag("event", eventName, safeParams);
-    if (Array.isArray(window.dataLayer)) window.dataLayer.push({ event: eventName, ...safeParams });
-  }
-  loadAnalytics();
-  document.addEventListener("click", (e) => {
-    const a = e.target && e.target.closest ? e.target.closest("a[href]") : null;
-    if (!a) return;
-    const href = a.getAttribute("href") || "";
-    if (/^https:\/\/wa\.me\//i.test(href)) trackEvent("whatsapp_click", { page_path: location.pathname });
-    else if (/^tel:/i.test(href)) trackEvent("phone_click", { page_path: location.pathname });
-    else if (/^mailto:/i.test(href)) trackEvent("email_click", { page_path: location.pathname });
-  }, true);
 
   /** el("div", {class: "x", onclick}, child, "text", [children]) */
   function el(tag, attrs, ...kids) {
@@ -123,7 +65,7 @@
       onclick: () => onPick(d),
     }, el("span", { class: "bo-pin__dot" }), el("span", { class: "bo-pin__label" }, el("img", { src: d.flag, alt: "", width: 18, height: 12 }), d.name)));
     const canvas = el("div", { class: "bo-map__canvas" },
-      el("img", { class: "bo-map__land", src: "/images/world-map.svg", alt: "", loading: "lazy", decoding: "async" }),
+      el("img", { class: "bo-map__land", src: "/images/world-map.svg?v=2", alt: "", loading: "lazy", decoding: "async" }),
       svg,
       el("span", { class: "bo-pin bo-pin--home", style: `left:${home.x}%;top:${home.y}%` },
         el("span", { class: "bo-pin__dot" }), el("span", { class: "bo-pin__label" }, "You are here · ", home.name)),
@@ -162,7 +104,7 @@
       const tags = (arr) => el("ul", { class: "bo-tags" }, (arr || []).map((t) => el("li", {}, t)));
       panel.replaceChildren(
         el("div", { class: "bo-dest__media" },
-          el("img", { class: "bo-dest__photo", src: d.image, alt: d.name, loading: "lazy" }),
+          el("img", { class: "bo-dest__photo", src: (d.image || "").replace(/\.jpg$/i, ".webp"), alt: d.name, loading: "lazy", decoding: "async" }),
           el("div", { class: "bo-dest__title" },
             el("img", { src: d.flag, alt: "", width: 44, height: 30 }),
             el("h3", {}, d.name),
@@ -235,7 +177,7 @@
           heading(p.compareTitle || "Find your", p.compareHighlight || "perfect fit."),
           el("p", { class: "bo-lead" }, p.compareIntro)),
         el("ul", { class: "bo-cmp" }, list.map((d) => el("li", { class: "bo-cmp__card bo-reveal" },
-          el("div", { class: "bo-cmp__media" }, el("img", { src: d.image, alt: d.name, loading: "lazy" }),
+          el("div", { class: "bo-cmp__media" }, el("img", { src: (d.image || "").replace(/\.jpg$/i, ".webp"), alt: d.name, loading: "lazy", decoding: "async" }),
             el("div", { class: "bo-cmp__name" }, el("img", { src: d.flag, alt: "", width: 30, height: 20 }), el("h3", {}, d.name))),
           el("dl", { class: "bo-cmp__rows" },
             row("Avg. tuition", d.compare.tuition), row("Visa type", d.compare.visaType),
@@ -423,22 +365,27 @@
       const f = Object.fromEntries(new FormData(form));
       const when = whenText();
       if (!st.configured) { // no Calendly key yet: send the request instead
-        sendEnquiry({ "Consultation request": when, Name: f.name, Email: f.email, Mobile: f.phone, Destination: f.destination || "-", ...(f.message ? { Message: f.message } : {}), Page: location.pathname }, form);
+        sendEnquiry({ "Consultation request": when, Name: f.name, Email: f.email, Mobile: f.phone, Destination: f.destination || "-", ...(f.message ? { Message: f.message } : {}), Page: location.pathname }, form, { leadSource: "booking_request_fallback", destination: f.destination });
         return;
       }
+      if (form.dataset.boSubmitting === "1") return;
+      form.dataset.boSubmitting = "1";
       submit.disabled = true; submit.textContent = "Booking…"; status.textContent = "";
       try {
         const r = await fetch(BOOK_API, { method: "POST", headers: { "content-type": "application/json", accept: "application/json" },
           body: JSON.stringify({ start_time: st.slot, name: f.name, email: f.email, phone: f.phone, destination: f.destination || "", message: f.message || "", timezone: TZ, website: f.website || "" }) });
         const j = await r.json().catch(() => ({}));
         if (r.ok && j.ok) {
-          form.replaceChildren(el("div", { class: "bo-bk__done", role: "status" },
+          form.replaceChildren(el("div", { class: "bo-bk__done", role: "status", "data-clarity-mask": "true" },
             el("span", { class: "bo-bk__tick", "aria-hidden": "true" }, "✓"),
             el("h3", {}, "You're booked!"),
             el("p", {}, when),
             el("p", { class: "bo-small" }, "A confirmation with the meeting link is on its way to " + f.email + ". Our expert will call you on " + f.phone + " if needed.")));
           try { sessionStorage.setItem("bo-cal-seen", "1"); } catch { /* ignore */ }
-          trackEvent("consultation_booking_success", { destination: String(f.destination || "unspecified"), page_path: location.pathname });
+          if (!f.website) {
+            const safeDest = typeof ANALYTICS.sanitizeDestination === "function" ? ANALYTICS.sanitizeDestination(f.destination) : "unspecified";
+            trackEvent("consultation_booking_success", { destination: safeDest, booking_mode: "calendly_api" }, { onceKey: `booking:${st.slot}` });
+          }
           if (onDone) onDone();
           return;
         }
@@ -446,6 +393,8 @@
         else status.textContent = "We couldn't book that online just now. Please call " + C.phone + " or WhatsApp us.";
       } catch {
         status.textContent = "We couldn't reach the booking service. Please call " + C.phone + " or WhatsApp us.";
+      } finally {
+        delete form.dataset.boSubmitting;
       }
       submit.textContent = "Confirm booking";
       update();
@@ -753,7 +702,7 @@
           el("a", { href: "mailto:" + C.email }, C.email))),
       el("div", { class: "bo-foot__bottom" },
         el("p", {}, "© " + new Date().getFullYear() + " " + (SITE.company || "Bold Overseas") + ". All rights reserved."),
-        el("p", { class: "bo-foot__legal" }, el("a", { href: "/legal/privacy-policy" }, "Privacy Policy & Terms"), el("a", { href: "/book-consultation" }, "Book a consultation"))));
+        el("p", { class: "bo-foot__legal" }, el("a", { href: "/legal/privacy-policy" }, "Privacy Policy & Terms"), el("button", { type: "button", class: "bo-foot__pref", "data-bo-cookie-prefs": "" }, "Cookie Preferences"), el("a", { href: "/book-consultation" }, "Book a consultation"))));
   }
   const HIDE_LINKS = new Set(["Client Story", "Article", "404", "Terms of Use", "Cookie Policy"]);
 
@@ -785,10 +734,15 @@
     const country = new URLSearchParams(location.search).get("country");
     if (country && !fields.Destination) fields["Preferred destination"] = country;
     fields["Page"] = location.pathname;
-    sendEnquiry(fields, form);
+    sendEnquiry(fields, form, {
+      leadSource: form.dataset.boForm === "contact" ? "contact_form" : "enquiry_form",
+      destination: fields.Destination || fields["Preferred destination"] || "",
+    });
   }, true);
   const waLink = (fields) => `${C.whatsapp}?text=${encodeURIComponent(["Hello Bold Overseas, I'd like to enquire:", ...Object.entries(fields).map(([k, v]) => `${k}: ${v}`)].join("\n"))}`;
-  async function sendEnquiry(fields, form) {
+  async function sendEnquiry(fields, form, meta = {}) {
+    if (form && form.dataset.boSubmitting === "1") return;
+    if (form) form.dataset.boSubmitting = "1";
     const cfg = SITE.form || {};
     if (cfg.endpoint) {
       try {
@@ -804,7 +758,9 @@
         // FormSubmit answers 200 with success:"false" until the inbox owner clicks the activation e-mail
         if (res.success === false || res.success === "false") throw new Error(res.message || "failed");
         form.reset();
-        trackEvent("consultation_form_submit", { page_path: location.pathname, form_type: String(form.dataset.boForm || "enquiry") });
+        const leadSource = meta.leadSource || String(form.dataset.boForm || "enquiry_form");
+        const safeDest = typeof ANALYTICS.sanitizeDestination === "function" ? ANALYTICS.sanitizeDestination(meta.destination) : "unspecified";
+        trackEvent("generate_lead", { lead_source: leadSource, destination: safeDest }, { cooldownMs: 3000, cooldownKey: `generate_lead|${leadSource}|${location.pathname}` });
         toast("Thank you! Our experts will get back to you shortly.");
         return;
       } catch {
@@ -812,7 +768,7 @@
         // (a link the visitor clicks: a pop-up opened after a network call would be blocked)
         if (cfg.whatsappFallback !== false && C.whatsapp) {
           $(".bo-toast")?.remove();
-          const t = el("div", { class: "bo-toast", role: "alert" },
+          const t = el("div", { class: "bo-toast", role: "alert", "data-clarity-mask": "true" },
             "Sorry, our message service is busy. ",
             el("a", { href: waLink(fields), target: "_blank", rel: "noopener", style: "color:inherit;font-weight:700;text-decoration:underline" }, "Send it on WhatsApp"),
             ` or call ${C.phone}.`);
@@ -823,8 +779,11 @@
           toast(`Sorry, that didn't go through. Please email ${C.email} or call ${C.phone}.`);
         }
         return;
+      } finally {
+        if (form) delete form.dataset.boSubmitting;
       }
     }
+    if (form) delete form.dataset.boSubmitting;
     if (cfg.whatsappFallback !== false && C.whatsapp) {
       window.open(waLink(fields), "_blank", "noopener");
       toast("Opening WhatsApp so you can send your enquiry.");

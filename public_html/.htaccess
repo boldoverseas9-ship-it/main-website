@@ -85,9 +85,15 @@ Options -Indexes
     Header set X-Robots-Tag "noindex, nofollow"
   </FilesMatch>
 
-  # Long cache for static assets, moderate for SEO feeds, no-cache for HTML pages
-  <FilesMatch "\.(mjs|js|css|woff|woff2|jpg|jpeg|png|webp|avif|svg|gif|ico|webmanifest)$">
+  # Tiered caching to prevent stale mutable site assets while caching immutable media/fonts
+  <FilesMatch "\.(woff|woff2|webp|avif)$">
     Header set Cache-Control "public, max-age=2592000"
+  </FilesMatch>
+  <FilesMatch "\.(mjs|jpg|jpeg|png|svg|gif|ico)$">
+    Header set Cache-Control "public, max-age=604800"
+  </FilesMatch>
+  <FilesMatch "\.(js|css|webmanifest)$">
+    Header set Cache-Control "public, max-age=86400, must-revalidate"
   </FilesMatch>
   <FilesMatch "\.(xml|txt)$">
     Header set Cache-Control "public, max-age=3600"
