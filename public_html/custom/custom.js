@@ -300,7 +300,7 @@
     const submit = el("button", { class: "bo-btn bo-btn--block", type: "submit", disabled: true }, "Confirm booking");
     const field = (label, input, req) => el("label", { class: "bo-field" }, el("span", {}, label, req ? [" ", el("b", { "aria-hidden": "true" }, "*")] : null), input);
     const step = (n, title, body, extra) => el("div", { class: "bo-bk__step" }, el("p", { class: "bo-bk__label" }, el("span", {}, n), title, extra || null), body);
-    const form = el("form", { class: "bo-bk" + (compact ? " bo-bk--compact" : ""), "data-bo-booking": "" },
+    const form = el("form", { class: "bo-bk" + (compact ? " bo-bk--compact" : ""), method: "post", "data-bo-booking": "" },
       step("1", "Pick a day", days),
       step("2", "Pick a time", times, el("small", {}, " (" + tzName + ")")),
       step("3", "Your details", el("div", { class: "bo-bk__details" },
@@ -447,7 +447,7 @@
   function contactSections() {
     const c = P.contact || {};
     const field = (label, input, req) => el("label", { class: "bo-field" }, el("span", {}, label, req ? [" ", el("b", { "aria-hidden": "true" }, "*")] : null), input);
-    const form = el("form", { class: "bo-cform", "data-bo-form": "contact" },
+    const form = el("form", { class: "bo-cform", method: "post", "data-bo-form": "contact" },
       el("div", { class: "bo-field-row" },
         field("Full name", el("input", { class: "bo-input", name: "Name", autocomplete: "name", required: true, placeholder: "Your full name" }), true),
         field("Email address", el("input", { class: "bo-input", type: "email", name: "Email", autocomplete: "email", required: true, placeholder: "you@example.com" }), true)),
@@ -469,7 +469,7 @@
         C.whatsapp ? el("a", { class: "bo-btn bo-btn--wa", href: C.whatsapp, target: "_blank", rel: "noopener" }, el("span", { class: "bo-ico", html: ICONS.whatsapp }), "WhatsApp") : null,
         el("a", { class: "bo-btn bo-btn--light", href: C.phoneHref }, el("span", { class: "bo-ico bo-ico--line", html: IC.phone }), "Call now")));
     const map = C.mapEmbed ? el("div", { class: "bo-cmap bo-reveal" },
-      el("iframe", { src: C.mapEmbed, title: "Bold Overseas office location", loading: "lazy", referrerpolicy: "no-referrer-when-downgrade", allowfullscreen: true })) : null;
+      el("iframe", { src: C.mapEmbed, title: "Bold Overseas office location", loading: "lazy", referrerpolicy: "strict-origin-when-cross-origin", allowfullscreen: true })) : null;
     return [
       el("section", { class: "bo-section bo-contact", "data-bo": "contact" },
         el("div", { class: "bo-wrap bo-contact__grid" },

@@ -1,12 +1,18 @@
 // Bold Overseas — Single-path, consent-controlled analytics, Clarity & cookie consent UI.
 // Primary container: GTM-TZFXZX43 (already hosts the GA4 tag on Initialization - All Pages).
 // Proposed GA4 destination (configured inside GTM, NOT double-loaded here): G-GZPQP1QME6 (Stream ID: 16641766096).
-// Microsoft Clarity project: 1003z5onech (loaded once here unless loadClarityViaGtm is switched to true).
+// Microsoft Clarity project: 1003z5onech (HARD-DISABLED via clarityEnabled: false until under-18 targeting review).
 // Historical GA4 IDs flagged for account-level review (do NOT delete or redirect): G-2P373BHFS7, G-S0NZ7W7R22.
 //
-// PRIVACY & RELEASE GUARDRAIL:
-// Production tracking stays DISABLED (enabled: false) until client privacy policy update,
-// legal sign-off, historical GA4 review, manual GTM/Clarity setup, and deployment approval.
+// PRIVACY & RELEASE GUARDRAILS:
+// 1. Production stays HARD-DISABLED (productionEnabled: false on www.boldoverseas.com / boldoverseas.com)
+//    until legal policy approval, GTM/GA4 staging QA, and explicit deployment authorization.
+// 2. Staging-only validation is enabled (stagingEnabled: true) strictly on allowlisted staging/local hosts:
+//    localhost, 127.0.0.1, staging.boldoverseas.com, preview.boldoverseas.com, *.hostingersite.com.
+// 3. Microsoft Clarity stays HARD-DISABLED everywhere (clarityEnabled: false) pending under-18 review.
+// 4. Rejecting or withdrawing consent sets Google's ga-disable-* kill-switch, Consent Mode denied,
+//    Clarity consentv2 denied + stop(), purges first-party tracking cookies, and reloads the tab if a
+//    tracker script was already loaded so zero background tracker code remains active.
 (() => {
   "use strict";
 
@@ -38,19 +44,28 @@
   DEST_NAMES.add("other");
   DEST_NAMES.add("unspecified");
 
+  const PROD_HOSTS = new Set(["www.boldoverseas.com", "boldoverseas.com"]);
+  const DEFAULT_STAGING_HOSTS = ["localhost", "127.0.0.1", "staging.boldoverseas.com", "preview.boldoverseas.com"];
+  const HOSTINGER_STAGING_RE = /^[a-z0-9-]+\.hostingersite\.com$/i;
+
   const DEFAULTS = {
-    enabled: false,
+    enabled: false, // Computed at boot from host + productionEnabled/stagingEnabled (stays false on prod)
+    productionEnabled: false, // HARD OFF on www.boldoverseas.com & boldoverseas.com until authorized
+    stagingEnabled: true, // Active ONLY on allowlisted staging/local hosts for GTM/GA4 validation
+    stagingHosts: DEFAULT_STAGING_HOSTS.slice(),
+    clarityEnabled: false, // Hard lock: keep false everywhere pending under-18 targeting confirmation
     primaryContainer: "gtm",
     gtmId: "GTM-TZFXZX43",
     ga4MeasurementId: "G-GZPQP1QME6",
     ga4StreamId: "16641766096",
     clarityId: "1003z5onech",
     loadDirectGtag: false, // Never double-load gtag.js alongside GTM-TZFXZX43
-    loadClarityViaGtm: false, // Single loading path: load Clarity here, not inside GTM
+    loadClarityViaGtm: false, // Single loading path: load Clarity here only when clarityEnabled === true
     consentRequired: true,
-    consentGranted: false, // Backward-compatible summary (true when analytics or clarity is granted)
+    consentGranted: false,
     consentStorageKey: "bo-analytics-consent",
     showBanner: true,
+    reloadOnWithdraw: true,
     historicalReviewIds: ["G-2P373BHFS7", "G-S0NZ7W7R22"],
     debug: false,
   };
@@ -59,8 +74,31 @@
   if (typeof ANALYTICS.loadDirectGtag !== "boolean") ANALYTICS.loadDirectGtag = false;
   if (typeof ANALYTICS.loadClarityViaGtm !== "boolean") ANALYTICS.loadClarityViaGtm = false;
   if (typeof ANALYTICS.showBanner !== "boolean") ANALYTICS.showBanner = true;
+  if (typeof ANALYTICS.clarityEnabled !== "boolean") ANALYTICS.clarityEnabled = false;
+  if (typeof ANALYTICS.productionEnabled !== "boolean") ANALYTICS.productionEnabled = false;
+  if (typeof ANALYTICS.stagingEnabled !== "boolean") ANALYTICS.stagingEnabled = true;
+  if (typeof ANALYTICS.reloadOnWithdraw !== "boolean") ANALYTICS.reloadOnWithdraw = true;
 
-  // Granular consent state (necessary is always true; optional categories default to false)
+  function detectEnvironment(overrideHost) {
+    const host = String(overrideHost || location.hostname || "").toLowerCase();
+    if (PROD_HOSTS.has(host)) return "production";
+    if (DEFAULT_STAGING_HOSTS.includes(host) || HOSTINGER_STAGING_RE.test(host)) return "staging";
+    if (Array.isArray(ANALYTICS.stagingHosts) && ANALYTICS.stagingHosts.some((h) => String(h).toLowerCase() === host)) {
+      return "staging";
+    }
+    return "unknown";
+  }
+
+  function isEnabledForHost(overrideHost) {
+    const env = detectEnvironment(overrideHost);
+    if (env === "production") return Boolean(ANALYTICS.productionEnabled);
+    if (env === "staging") return Boolean(ANALYTICS.stagingEnabled);
+    return false;
+  }
+
+  // Resolve effective enabled flag strictly from host environment (fail closed on prod & unknown hosts)
+  ANALYTICS.enabled = isEnabledForHost();
+
   let prefs = {
     v: 1,
     decided: false,
@@ -70,7 +108,8 @@
     ts: null,
   };
 
-  const PII_KEY_RE = /(?:^(?:name|full_?name|first_?name|last_?name|student_?name|user_?name|applicant_?name|mail|tel|msg|notes|pan|dob|birth|website|query|text|value|user_?data|client_?id|ip)$|email|e_?mail|phone|mobile|whatsapp_?number|message|address|passport|aadhaar|password|token)/i;
+  const PII_KEY_RE = /(?:^(?:name|full_?name|first_?name|last_?name|student_?name|user_?name|applicant_?name|mail|tel|msg|notes|pan|dob|birth|website|query|text|value|user_?data|client_?id|ip|replyto|_replyto|subject|whatsapp)$|email|e_?mail|phone|mobile|whatsapp_?number|message|address|passport|aadhaar|password|token)/i;
+  const ALLOWED_QUERY_KEYS = new Set(["country", "utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term"]);
   const EMAIL_RE = /@/;
   const PHONE_RE = /\+?\d[\d\s().-]{6,}\d/;
 
@@ -99,8 +138,116 @@
     }
   }
 
+  // Strip any PII query parameters from the live URL before analytics/GTM read window.location
+  function scrubUrlPII() {
+    try {
+      if (!location.search) return false;
+      const params = new URLSearchParams(location.search);
+      let changed = false;
+      for (const [k, v] of [...params.entries()]) {
+        if (PII_KEY_RE.test(k) || EMAIL_RE.test(v) || PHONE_RE.test(v) || !ALLOWED_QUERY_KEYS.has(k.toLowerCase())) {
+          params.delete(k);
+          changed = true;
+        } else if (k.toLowerCase() === "country" && sanitizeDestination(v) === "unspecified") {
+          params.delete(k);
+          changed = true;
+        }
+      }
+      if (changed && typeof history.replaceState === "function") {
+        const qs = params.toString();
+        const nextUrl = location.pathname + (qs ? `?${qs}` : "") + location.hash;
+        history.replaceState(history.state, "", nextUrl);
+        logDebug("Scrubbed unsafe query params from URL");
+      }
+      return changed;
+    } catch {
+      return false;
+    }
+  }
+
+  function getSanitizedPageContext() {
+    const cleanPath = normPath(location.pathname);
+    let safeQs = "";
+    try {
+      const params = new URLSearchParams(location.search);
+      const out = new URLSearchParams();
+      for (const [k, v] of params.entries()) {
+        const kl = k.toLowerCase();
+        if (!ALLOWED_QUERY_KEYS.has(kl)) continue;
+        if (EMAIL_RE.test(v) || PHONE_RE.test(v)) continue;
+        if (kl === "country") {
+          const d = sanitizeDestination(v);
+          if (d !== "unspecified") out.set("country", d);
+        } else {
+          out.set(kl, String(v).trim().slice(0, 60));
+        }
+      }
+      safeQs = out.toString();
+    } catch {
+      safeQs = "";
+    }
+    let cleanReferrer = "";
+    try {
+      if (document.referrer) {
+        const ru = new URL(document.referrer);
+        if (ru.protocol === "http:" || ru.protocol === "https:") {
+          cleanReferrer = ru.origin === location.origin ? ru.origin + normPath(ru.pathname) : ru.origin + "/";
+        }
+      }
+    } catch {
+      cleanReferrer = "";
+    }
+    return {
+      bo_page_path: cleanPath,
+      bo_page_location: location.origin + cleanPath + (safeQs ? `?${safeQs}` : ""),
+      bo_page_referrer: cleanReferrer,
+    };
+  }
+
+  function gaDisableFlagName() {
+    const gaId = String(ANALYTICS.ga4MeasurementId || "").trim();
+    return /^G-[A-Z0-9]+$/i.test(gaId) ? `ga-disable-${gaId}` : null;
+  }
+
+  function setGaDisable(disabled) {
+    const flag = gaDisableFlagName();
+    if (flag) window[flag] = Boolean(disabled);
+    for (const hid of ANALYTICS.historicalReviewIds || []) {
+      if (/^G-[A-Z0-9]+$/i.test(hid)) window[`ga-disable-${hid}`] = true;
+    }
+  }
+
+  function expireCookie(name) {
+    const hosts = new Set(["", location.hostname]);
+    const parts = location.hostname.split(".");
+    if (parts.length >= 2) {
+      hosts.add("." + parts.slice(-2).join("."));
+      hosts.add(parts.slice(-2).join("."));
+    }
+    for (const dom of hosts) {
+      const domainAttr = dom ? `; domain=${dom}` : "";
+      document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; max-age=0; path=/${domainAttr}`;
+    }
+  }
+
+  function clearTrackingCookies(opts = {}) {
+    const clearGa = opts.analytics !== false;
+    const clearCl = opts.clarity !== false;
+    try {
+      const pairs = document.cookie ? document.cookie.split(";") : [];
+      for (const pair of pairs) {
+        const name = pair.split("=")[0].trim();
+        if (!name) continue;
+        if (clearGa && /^(_ga(?:_.*)?|_gid|_gat(?:_.*)?|_gac_.*)$/.test(name)) expireCookie(name);
+        if (clearCl && /^(_clck|_clsk|CLID|ANONCHK|MR|MUID|SM)$/.test(name)) expireCookie(name);
+      }
+    } catch {
+      // ignore cookie access errors
+    }
+  }
+
   function syncLegacyFlag() {
-    ANALYTICS.consentGranted = Boolean(prefs.analytics || prefs.clarity);
+    ANALYTICS.consentGranted = Boolean(prefs.analytics || (ANALYTICS.clarityEnabled && prefs.clarity));
   }
 
   function readStoredPrefs() {
@@ -145,7 +292,7 @@
   }
 
   function canTrackClarity() {
-    if (!ANALYTICS.enabled) return false;
+    if (!ANALYTICS.enabled || !ANALYTICS.clarityEnabled) return false;
     if (ANALYTICS.consentRequired && !prefs.clarity) return false;
     return true;
   }
@@ -179,21 +326,35 @@
   }
 
   function updateConsentSignals() {
-    if (!ANALYTICS.enabled) return;
-    ensureConsentDefault();
-    const allowAnalytics = !ANALYTICS.consentRequired || prefs.analytics;
-    const allowClarity = !ANALYTICS.consentRequired || prefs.clarity;
-    window.gtag("consent", "update", {
-      analytics_storage: allowAnalytics ? "granted" : "denied",
-      ad_storage: "denied",
-      ad_user_data: "denied",
-      ad_personalization: "denied",
-    });
+    const allowAnalytics = canTrackAnalytics();
+    const allowClarity = canTrackClarity();
+
+    // Official Google hard kill-switch (blocks collect pings when analytics is denied/withdrawn)
+    setGaDisable(!allowAnalytics);
+    if (!allowAnalytics) clearTrackingCookies({ analytics: true, clarity: false });
+    if (!allowClarity) clearTrackingCookies({ analytics: false, clarity: true });
+
+    if (ANALYTICS.enabled) {
+      ensureConsentDefault();
+      window.gtag("consent", "update", {
+        analytics_storage: allowAnalytics ? "granted" : "denied",
+        ad_storage: "denied",
+        ad_user_data: "denied",
+        ad_personalization: "denied",
+      });
+    }
     if (typeof window.clarity === "function") {
       window.clarity("consentv2", {
         ad_Storage: "denied",
         analytics_Storage: allowClarity ? "granted" : "denied",
       });
+      if (!allowClarity) {
+        try {
+          window.clarity("stop");
+        } catch {
+          // ignore
+        }
+      }
     }
   }
 
@@ -206,7 +367,11 @@
   }
 
   function loadAnalytics() {
-    if (!canTrack()) return false;
+    if (!canTrack()) {
+      setGaDisable(true);
+      return false;
+    }
+    scrubUrlPII();
     ensureConsentDefault();
     updateConsentSignals();
 
@@ -214,15 +379,18 @@
     const gaId = String(ANALYTICS.ga4MeasurementId || "").trim();
     const clId = String(ANALYTICS.clarityId || "").trim();
 
-    // 1. Primary path: GTM container (already contains GA4 tag on Initialization - All Pages)
     if (canTrackAnalytics()) {
+      window.dataLayer = window.dataLayer || [];
       if (ANALYTICS.primaryContainer === "gtm" && /^GTM-[A-Z0-9]+$/i.test(gtmId)) {
         if (!gtmLoaded && !hasExistingScript(/googletagmanager\.com\/gtm\.js/i)) {
           gtmLoaded = true;
+          // Push sanitized URL & referrer context ONCE immediately before GTM initializes GA4
+          window.dataLayer.push(getSanitizedPageContext());
           window.dataLayer.push({ "gtm.start": Date.now(), event: "gtm.js" });
           const s = document.createElement("script");
           s.async = true;
           s.dataset.boTracker = "gtm";
+          s.referrerPolicy = "strict-origin-when-cross-origin";
           s.src = `https://www.googletagmanager.com/gtm.js?id=${encodeURIComponent(gtmId)}`;
           document.head.appendChild(s);
           logDebug("Injected GTM", gtmId);
@@ -230,7 +398,6 @@
           gtmLoaded = true;
         }
       } else if (ANALYTICS.loadDirectGtag && /^G-[A-Z0-9]+$/i.test(gaId)) {
-        // Guarded fallback — disabled by default so GA4 is never double-loaded alongside GTM
         if (!gtagLoaded && !hasExistingScript(/googletagmanager\.com\/gtag\/js/i)) {
           gtagLoaded = true;
           window.gtag("js", new Date());
@@ -238,6 +405,7 @@
           const s = document.createElement("script");
           s.async = true;
           s.dataset.boTracker = "gtag";
+          s.referrerPolicy = "strict-origin-when-cross-origin";
           s.src = `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(gaId)}`;
           document.head.appendChild(s);
           logDebug("Injected direct GA4", gaId);
@@ -247,7 +415,7 @@
       }
     }
 
-    // 2. Single loading path for Microsoft Clarity (direct unless loadClarityViaGtm is true)
+    // Microsoft Clarity remains hard-disabled unless clarityEnabled === true
     if (canTrackClarity() && !ANALYTICS.loadClarityViaGtm && /^[a-z0-9]{6,20}$/i.test(clId)) {
       if (!clarityLoaded && !hasExistingScript(/clarity\.ms\/tag\//i)) {
         clarityLoaded = true;
@@ -261,6 +429,7 @@
         const s = document.createElement("script");
         s.async = true;
         s.dataset.boTracker = "clarity";
+        s.referrerPolicy = "strict-origin-when-cross-origin";
         s.src = `https://www.clarity.ms/tag/${encodeURIComponent(clId)}`;
         document.head.appendChild(s);
         logDebug("Injected Clarity", clId);
@@ -330,7 +499,6 @@
       eventCooldowns.set(sig, now);
     }
 
-    // Push once to dataLayer ONLY (GTM routes to GA4; prevents duplicate gtag('event') hits)
     window.dataLayer = window.dataLayer || [];
     window.dataLayer.push(Object.assign({ event: eventName }, safeParams));
     logDebug("Pushed event:", eventName, safeParams);
@@ -384,7 +552,6 @@
     const target = e.target && e.target.closest ? e.target : null;
     if (!target) return;
 
-    // Footer / inline Cookie Preferences trigger
     if (target.closest("[data-bo-cookie-prefs]")) {
       e.preventDefault();
       openConsentPreferences();
@@ -470,7 +637,6 @@
     }
   }
 
-  // Mask all user-entry forms, inputs, booking confirmations, toasts, and consent UI for Clarity
   const MASK_SELECTOR = "form, input, textarea, select, [data-bo-booking], [data-bo-form], .bo-bk__picked, .bo-bk__done, .bo-toast, .bo-cc, .bo-cc-dlg, [data-bo-pii]";
   function maskPII(root) {
     const scope = root && root.querySelectorAll ? root : document;
@@ -513,6 +679,9 @@
 
   function ensureBanner() {
     if (!ANALYTICS.showBanner || prefs.decided || bannerEl || !document.body) return;
+    const bannerCopy = ANALYTICS.clarityEnabled
+      ? "We use essential storage to keep this site working. With your permission, we also use optional analytics (Google Analytics via GTM) and session insights (Microsoft Clarity, with sensitive form fields masked). "
+      : "We use essential storage to keep this site working. With your permission, we also use optional analytics (Google Analytics via GTM) to understand how visitors use our guides. ";
     bannerEl = makeEl(
       "aside",
       {
@@ -528,7 +697,7 @@
         makeEl(
           "p",
           { class: "bo-cc__text" },
-          "We use essential storage to keep this site working. With your permission, we also use optional analytics (Google Analytics via GTM) and session insights (Microsoft Clarity, with sensitive form fields masked). ",
+          bannerCopy,
           makeEl("a", { class: "bo-cc__link", href: "/legal/privacy-policy" }, "Privacy & Cookie Policy")
         ),
         makeEl(
@@ -540,7 +709,7 @@
               type: "button",
               class: "bo-cc__btn bo-cc__btn--primary",
               "data-bo-cc": "accept",
-              onclick: () => setPreferences({ analytics: true, clarity: true }),
+              onclick: () => setPreferences({ analytics: true, clarity: ANALYTICS.clarityEnabled }),
             },
             "Accept all"
           ),
@@ -571,17 +740,19 @@
   }
 
   function buildDialog() {
-    if (dialogEl) return dialogEl;
+    if (dialogEl) dialogEl.remove();
     const analyticsToggle = makeEl("input", {
       type: "checkbox",
       class: "bo-cc-switch__input",
       id: "bo-cc-analytics",
     });
-    const clarityToggle = makeEl("input", {
-      type: "checkbox",
-      class: "bo-cc-switch__input",
-      id: "bo-cc-clarity",
-    });
+    const clarityToggle = ANALYTICS.clarityEnabled
+      ? makeEl("input", {
+          type: "checkbox",
+          class: "bo-cc-switch__input",
+          id: "bo-cc-clarity",
+        })
+      : null;
 
     const toggleRow = (title, desc, control) =>
       makeEl(
@@ -607,7 +778,7 @@
         "div",
         { class: "bo-cc-dlg__head" },
         makeEl("h2", { id: "bo-cc-dlg-title" }, "Cookie Preferences"),
-        makeEl("p", {}, "Choose which optional cookies and measurement tools you allow on boldoverseas.com. You can update or withdraw your choice anytime from the footer."),
+        makeEl("p", {}, "Choose which optional measurement tools you allow on boldoverseas.com. You can update or withdraw your choice anytime from the footer."),
         makeEl(
           "button",
           {
@@ -624,19 +795,21 @@
         { class: "bo-cc-dlg__body" },
         toggleRow(
           "Strictly necessary",
-          "Always active. Required for site navigation, booking safety, and remembering your privacy preferences (bo-analytics-consent, bo-cal-seen).",
+          "Always active. Required for site navigation, booking safety, and remembering your privacy preferences.",
           makeEl("span", { class: "bo-cc-badge" }, "Always on")
         ),
         toggleRow(
           "Analytics (Google Analytics via GTM)",
-          "Helps us measure which destination guides and services are useful and whether enquiry or booking submissions succeed. No names, emails, phone numbers, or form text are sent.",
+          "Helps us understand which destination guides and services are useful and whether enquiry or booking submissions succeed. No names, emails, phone numbers, or form text are sent.",
           makeEl("label", { class: "bo-cc-switch", for: "bo-cc-analytics" }, analyticsToggle, makeEl("span", { class: "bo-cc-switch__track", "aria-hidden": "true" }))
         ),
-        toggleRow(
-          "Session insights (Microsoft Clarity)",
-          "Helps us identify usability issues and broken layouts across devices. Form inputs, booking confirmations, and toast messages are masked.",
-          makeEl("label", { class: "bo-cc-switch", for: "bo-cc-clarity" }, clarityToggle, makeEl("span", { class: "bo-cc-switch__track", "aria-hidden": "true" }))
-        ),
+        clarityToggle
+          ? toggleRow(
+              "Session insights (Microsoft Clarity)",
+              "Helps us identify usability issues and broken layouts across devices. Form inputs, booking confirmations, and toast messages are masked.",
+              makeEl("label", { class: "bo-cc-switch", for: "bo-cc-clarity" }, clarityToggle, makeEl("span", { class: "bo-cc-switch__track", "aria-hidden": "true" }))
+            )
+          : null,
         makeEl(
           "p",
           { class: "bo-cc-dlg__note" },
@@ -664,7 +837,7 @@
             type: "button",
             class: "bo-cc__btn bo-cc__btn--secondary",
             "data-bo-cc-dlg": "save",
-            onclick: () => setPreferences({ analytics: analyticsToggle.checked, clarity: clarityToggle.checked }),
+            onclick: () => setPreferences({ analytics: analyticsToggle.checked, clarity: clarityToggle ? clarityToggle.checked : false }),
           },
           "Save preferences"
         ),
@@ -674,7 +847,7 @@
             type: "button",
             class: "bo-cc__btn bo-cc__btn--primary",
             "data-bo-cc-dlg": "accept",
-            onclick: () => setPreferences({ analytics: true, clarity: true }),
+            onclick: () => setPreferences({ analytics: true, clarity: ANALYTICS.clarityEnabled }),
           },
           "Accept all"
         )
@@ -694,17 +867,22 @@
     const a = dlg.querySelector("#bo-cc-analytics");
     const c = dlg.querySelector("#bo-cc-clarity");
     if (a) a.checked = Boolean(prefs.analytics);
-    if (c) c.checked = Boolean(prefs.clarity);
+    if (c) c.checked = Boolean(ANALYTICS.clarityEnabled && prefs.clarity);
     if (!dlg.open) dlg.showModal();
   }
 
   function setPreferences(next = {}, opts = {}) {
+    const wasAnalyticsLoaded = gtmLoaded || gtagLoaded;
+    const wasClarityLoaded = clarityLoaded;
+    const allowAnalytics = Boolean(next.analytics);
+    const allowClarity = Boolean(ANALYTICS.clarityEnabled && next.clarity);
+
     prefs = {
       v: 1,
       decided: true,
       necessary: true,
-      analytics: Boolean(next.analytics),
-      clarity: Boolean(next.clarity),
+      analytics: allowAnalytics,
+      clarity: allowClarity,
       ts: new Date().toISOString(),
     };
     syncLegacyFlag();
@@ -712,8 +890,11 @@
     hideBanner();
     closeDialog();
 
+    // Immediately cut off tracking signals, set ga-disable-*, stop Clarity, and delete tracking cookies
+    updateConsentSignals();
+
+    const withdrewLoadedScript = (wasAnalyticsLoaded && !allowAnalytics) || (wasClarityLoaded && !allowClarity);
     if (ANALYTICS.enabled) {
-      updateConsentSignals();
       if (canTrack()) loadAnalytics();
       if (canTrackAnalytics()) trackRouteView();
     } else {
@@ -723,17 +904,29 @@
     try {
       window.dispatchEvent(new CustomEvent("bo:consent-change", { detail: getPreferences() }));
     } catch {
-      // ignore older browsers
+      // ignore
     }
+
+    // Hard runtime unload on withdrawal: reload tab so already-loaded third-party JS cannot stay resident
+    const shouldReload = opts.reloadOnWithdraw !== undefined ? opts.reloadOnWithdraw : ANALYTICS.reloadOnWithdraw;
+    if (withdrewLoadedScript && shouldReload) {
+      try {
+        location.reload();
+      } catch {
+        // ignore
+      }
+    }
+
     return getState();
   }
 
   function setConsent(granted, opts = {}) {
     const allow = Boolean(granted);
-    return setPreferences({ analytics: allow, clarity: allow }, opts);
+    return setPreferences({ analytics: allow, clarity: allow && ANALYTICS.clarityEnabled }, opts);
   }
 
   function resetConsent() {
+    const hadLoaded = gtmLoaded || gtagLoaded || clarityLoaded;
     prefs = { v: 1, decided: false, necessary: true, analytics: false, clarity: false, ts: null };
     syncLegacyFlag();
     try {
@@ -741,8 +934,15 @@
     } catch {
       // ignore
     }
-    if (ANALYTICS.enabled) updateConsentSignals();
+    updateConsentSignals();
     closeDialog();
+    if (hadLoaded && ANALYTICS.reloadOnWithdraw) {
+      try {
+        location.reload();
+      } catch {
+        // ignore
+      }
+    }
     ensureBanner();
     return getState();
   }
@@ -753,18 +953,24 @@
 
   function getConsent() {
     if (!ANALYTICS.consentRequired) return true;
-    return Boolean(prefs.analytics || prefs.clarity);
+    return Boolean(prefs.analytics || (ANALYTICS.clarityEnabled && prefs.clarity));
   }
 
   function getState() {
+    const flag = gaDisableFlagName();
     return {
+      environment: detectEnvironment(),
       enabled: Boolean(ANALYTICS.enabled),
+      productionEnabled: Boolean(ANALYTICS.productionEnabled),
+      stagingEnabled: Boolean(ANALYTICS.stagingEnabled),
+      clarityEnabled: Boolean(ANALYTICS.clarityEnabled),
       consentRequired: Boolean(ANALYTICS.consentRequired),
       consentGranted: Boolean(ANALYTICS.consentGranted),
       preferences: getPreferences(),
       canTrack: canTrack(),
       canTrackAnalytics: canTrackAnalytics(),
       canTrackClarity: canTrackClarity(),
+      gaDisabled: flag ? Boolean(window[flag]) : true,
       primaryContainer: ANALYTICS.primaryContainer,
       gtmId: ANALYTICS.gtmId,
       ga4MeasurementId: ANALYTICS.ga4MeasurementId,
@@ -780,7 +986,6 @@
     };
   }
 
-  // Public API
   ANALYTICS.load = loadAnalytics;
   ANALYTICS.track = trackEvent;
   ANALYTICS.setConsent = setConsent;
@@ -793,15 +998,38 @@
   ANALYTICS.maskPII = maskPII;
   ANALYTICS.sanitizeDestination = sanitizeDestination;
   ANALYTICS.trackRouteView = trackRouteView;
+  ANALYTICS.scrubUrlPII = scrubUrlPII;
+  ANALYTICS.getSanitizedPageContext = getSanitizedPageContext;
+  ANALYTICS.clearTrackingCookies = clearTrackingCookies;
+  ANALYTICS.detectEnvironment = detectEnvironment;
+  ANALYTICS.isEnabledForHost = isEnabledForHost;
 
-  // Boot: restore saved consent preferences; only initialize trackers when enabled === true
+  let lastRoutePath = normPath(location.pathname);
+  function onRouteChange() {
+    scrubUrlPII();
+    const cur = normPath(location.pathname);
+    if (cur !== lastRoutePath) {
+      lastRoutePath = cur;
+      if (canTrackAnalytics()) {
+        window.dataLayer = window.dataLayer || [];
+        window.dataLayer.push(getSanitizedPageContext());
+      }
+    }
+    trackRouteView();
+  }
+
+  // Always start with historical GA4 IDs + default unconsented GA4 kill-switch active
+  setGaDisable(!canTrackAnalytics());
+  scrubUrlPII();
+
   const stored = readStoredPrefs();
   if (stored) {
     prefs = stored;
     syncLegacyFlag();
   } else if (ANALYTICS.consentGranted === true) {
-    prefs = { v: 1, decided: true, necessary: true, analytics: true, clarity: true, ts: null };
+    prefs = { v: 1, decided: true, necessary: true, analytics: true, clarity: Boolean(ANALYTICS.clarityEnabled), ts: null };
   }
+  setGaDisable(!canTrackAnalytics());
 
   if (ANALYTICS.enabled) {
     ensureConsentDefault();
@@ -809,16 +1037,15 @@
     if (canTrackAnalytics()) trackRouteView();
   }
 
-  // Attach delegated listeners & privacy masking
   document.addEventListener("click", onDocumentClick, true);
-  window.addEventListener("popstate", () => setTimeout(trackRouteView, 0));
+  window.addEventListener("popstate", () => setTimeout(onRouteChange, 0));
 
   for (const method of ["pushState", "replaceState"]) {
     const orig = history[method];
     if (typeof orig === "function") {
       history[method] = function () {
         const res = orig.apply(this, arguments);
-        setTimeout(trackRouteView, 0);
+        setTimeout(onRouteChange, 0);
         return res;
       };
     }
