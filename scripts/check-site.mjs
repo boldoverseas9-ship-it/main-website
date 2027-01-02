@@ -25,7 +25,7 @@ const smUrls = [...sm.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
 const smSet = new Set(smUrls);
 const routeSet = new Set(htmlFiles.map((r) => (r === "index.html" ? "/" : r.endsWith("/index.html") ? "/" + r.slice(0, -11) : "/" + r)));
 
-for (const req of ["robots.txt", "sitemap.xml", "favicon.png", "favicon.ico", "apple-touch-icon.png", "site.webmanifest", "llms.txt", "index.md", ".well-known/mcp/server-card.json", "api/mcp.php", ".htaccess", "googlef920ecf47b3a83b5.html"]) {
+for (const req of ["robots.txt", "sitemap.xml", "favicon.png", "favicon.ico", "apple-touch-icon.png", "site.webmanifest", "llms.txt", "index.md", ".well-known/mcp/server-card.json", "api/mcp.php", "api/contact.php", ".htaccess", "googlef920ecf47b3a83b5.html"]) {
   if (!fs.existsSync(path.join(ROOT, req))) errors.push(`Missing root file: ${req}`);
 }
 try {

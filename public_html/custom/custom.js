@@ -539,9 +539,13 @@
   };
   const TITLES = { "/destinations": (P.destinations || {}).metaTitle, "/resources": (P.resources || {}).metaTitle, "/book-consultation": (P.book || {}).metaTitle };
 
-  // extra menu links (Destinations, Resources), cloned from the template's own links so they look identical
+  // extra menu links (Stories, Destinations, Resources), cloned from the template's own links so they look identical
   function addNavLinks() {
-    for (const item of P.nav || []) {
+    const items = (P.nav || []).slice();
+    if (!items.some((i) => i.href === "/stories")) {
+      items.unshift({ after: "Destinations", text: "Stories", href: "/stories" });
+    }
+    for (const item of items) {
       for (const a of $$("nav a, a[data-framer-name*='Menu'], [data-framer-name*='Menu'] a")) {
         if (a.textContent.trim() !== item.after) continue;
         const navRoot = a.closest("nav") || a.parentElement?.parentElement;
@@ -691,7 +695,7 @@
     whatsapp: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 14.4c-.3-.1-1.8-.9-2-1-.3-.1-.5-.1-.7.1-.2.3-.8 1-.9 1.2-.2.2-.3.2-.6.1-.3-.1-1.2-.5-2.4-1.5-.9-.8-1.5-1.8-1.6-2.1-.2-.3 0-.5.1-.6l.4-.5c.2-.2.2-.3.3-.5.1-.2 0-.4 0-.5l-.9-2.2c-.2-.6-.5-.5-.7-.5h-.6c-.2 0-.5.1-.8.4-.3.3-1 1-1 2.5s1.1 2.9 1.2 3.1c.1.2 2.1 3.2 5.1 4.5.7.3 1.3.5 1.7.6.7.2 1.4.2 1.9.1.6-.1 1.8-.7 2-1.4.2-.7.2-1.3.2-1.4-.1-.2-.3-.3-.6-.4zM12 21.8c-1.8 0-3.5-.5-5-1.4l-.4-.2-3.7 1 1-3.6-.2-.4A9.8 9.8 0 1 1 12 21.8zm8.4-18.3A11.8 11.8 0 0 0 1.8 17.7L.1 24l6.4-1.7A11.8 11.8 0 0 0 24 12c0-3.2-1.2-6.1-3.5-8.4z"/></svg>',
   };
   function siteFooter() {
-    const links = [["Home", "/"], ["About us", "/about"], ["Destinations", "/destinations"], ["Blog", "/insights"], ["Resources", "/resources"], ["Contact", "/contact"], ["Book a consultation", "/book-consultation"]];
+    const links = [["Home", "/"], ["About us", "/about"], ["Destinations", "/destinations"], ["Stories", "/stories"], ["Blog", "/insights"], ["Resources", "/resources"], ["Contact", "/contact"], ["Book a consultation", "/book-consultation"]];
     const svcLinks = [
       ["University Admissions", "/services/university-admissions"],
       ["Education Loans", "/services/education-loans"],
@@ -769,19 +773,15 @@
     const prevText = meta.idleText || (btn && btn.tagName === "BUTTON" ? btn.textContent : "");
     if (btn) { btn.disabled = true; if (btn.tagName === "BUTTON") btn.textContent = "Sending…"; }
     const cfg = SITE.form || {};
-    if (cfg.endpoint) {
+    const rawEndpoint = cfg.endpoint || "";
+    const endpoint = (!rawEndpoint || /formsubmit\.co/i.test(rawEndpoint)) ? "/api/contact.php" : rawEndpoint;
+    if (endpoint) {
       try {
-        const body = { ...fields };
-        if (/formsubmit\.co/.test(cfg.endpoint)) {
-          const email = Object.entries(fields).find(([k, v]) => /e-?mail/i.test(k) && /@/.test(v));
-          Object.assign(body, { _subject: cfg.subject || "New website enquiry", _template: "table", _captcha: "false" });
-          if (email) body._replyto = email[1];
-        }
-        const r = await fetch(cfg.endpoint, { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(body) });
+        const body = { ...fields, _subject: cfg.subject || "New website enquiry" };
+        const r = await fetch(endpoint, { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(body) });
         if (!r.ok) throw new Error(r.status);
         const res = await r.json().catch(() => ({}));
-        // FormSubmit answers 200 with success:"false" until the inbox owner clicks the activation e-mail
-        if (res.success === false || res.success === "false") throw new Error(res.message || "failed");
+        if (res.ok === false || res.success === false || res.success === "false") throw new Error(res.message || res.error || "failed");
         form.reset();
         const leadSource = meta.leadSource || String(form.dataset.boForm || "enquiry_form");
         const safeDest = typeof ANALYTICS.sanitizeDestination === "function" ? ANALYTICS.sanitizeDestination(meta.destination) : "unspecified";
