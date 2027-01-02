@@ -103,6 +103,9 @@ $cleanBlock = static function ($v, int $max): string {
     return mb_substr((string) $s, 0, $max);
 };
 
+require_once __DIR__ . '/crm_store.php';
+
+$rawFields = [];
 $lines = [];
 $replyTo = '';
 $hasContent = false;
@@ -116,6 +119,7 @@ foreach ($in as $k => $v) {
     if (preg_match('/e-?mail/i', $label) && filter_var($val, FILTER_VALIDATE_EMAIL)) {
         $replyTo = $val;
     }
+    $rawFields[$label] = $val;
     $lines[] = $label . ': ' . $val;
     if (!in_array(strtolower($label), ['page'], true)) {
         $hasContent = true;
@@ -126,9 +130,24 @@ if (!$hasContent || count($lines) === 0) {
     out(422, ['ok' => false, 'error' => 'empty_enquiry']);
 }
 
-$recipients = ['boldoverseas9@gmail.com', 'sheshiprem@boldoverseas.com'];
-$subject = '=?UTF-8?B?' . base64_encode($subjectRaw) . '?=';
-$body = "New enquiry from boldoverseas.com:\n\n" . implode("\n", $lines) . "\n\nSubmitted: " . gmdate('Y-m-d H:i:s') . " UTC\n";
+// 1. Save to private CRM store FIRST so zero leads are ever lost if email fails or lags.
+$crmCfg = bo_crm_config();
+$source = isset($rawFields['Preferred date']) || isset($rawFields['Preferred time']) ? 'booking_request' : (stripos($subjectRaw, 'newsletter') !== false ? 'newsletter' : 'contact_form');
+$savedLead = bo_crm_save_lead($rawFields, $source);
+$savedOk = $savedLead !== null;
+
+// 2. Optional instant free Telegram Bot alert (only active when configured in bo_private/crm-config.php).
+if ($savedLead !== null) {
+    bo_crm_send_telegram($savedLead, $crmCfg);
+}
+
+$recipients = array_values(array_filter(array_map('trim', (array) ($crmCfg['notify_emails'] ?? ['boldoverseas9@gmail.com', 'sheshiprem@boldoverseas.com']))));
+if (count($recipients) === 0) {
+    $recipients = ['boldoverseas9@gmail.com', 'sheshiprem@boldoverseas.com'];
+}
+$leadIdLine = $savedLead ? ('Lead ID: ' . $savedLead['id'] . "\n") : '';
+$subject = '=?UTF-8?B?' . base64_encode($subjectRaw . ($savedLead ? ' [' . $savedLead['id'] . ']' : '')) . '?=';
+$body = "New enquiry from boldoverseas.com:\n\n" . $leadIdLine . implode("\n", $lines) . "\n\nSubmitted: " . gmdate('Y-m-d H:i:s') . " UTC\nCRM: https://www.boldoverseas.com/admin/\n";
 $headers = [
     'MIME-Version: 1.0',
     'Content-Type: text/plain; charset=UTF-8',
@@ -140,7 +159,7 @@ if ($replyTo !== '' && !preg_match('/[\r\n]/', $replyTo)) {
 }
 
 $headerStr = implode("\r\n", $headers);
-// Send separately with aligned envelope sender (Return-Path) so SPF + DMARC pass once GoDaddy SPF includes _spf.mail.hostinger.com
+// 3. Send separately with aligned envelope sender (Return-Path) so SPF + DMARC pass once GoDaddy SPF includes _spf.mail.hostinger.com
 $anySent = false;
 foreach ($recipients as $to) {
     $sent = @mail($to, $subject, $body, $headerStr, '-fno-reply@boldoverseas.com');
@@ -153,8 +172,8 @@ foreach ($recipients as $to) {
         error_log('Bold Overseas contact.php mail() returned false for ' . $to);
     }
 }
-if ($anySent) {
-    out(200, ['ok' => true, 'success' => true]);
+if ($savedOk || $anySent) {
+    out(200, ['ok' => true, 'success' => true, 'saved' => $savedOk, 'emailed' => $anySent]);
 }
 
 out(503, ['ok' => false, 'error' => 'mail_unavailable']);

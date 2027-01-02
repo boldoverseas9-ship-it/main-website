@@ -1,4 +1,9 @@
 ﻿booking-config.php
+crm-config.php
+bo_private/
+*.sqlite
+*.sqlite-*
+*.db
 .env
 .env.*
 *.bak

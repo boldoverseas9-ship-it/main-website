@@ -9,11 +9,11 @@ AddType image/avif .avif
 AddType application/manifest+json .webmanifest
 AddType "text/markdown; charset=utf-8" .md
 
-# Never expose booking configuration, backups, env files or logs
-<FilesMatch "^(booking-config|\.env|\.git)">
+# Never expose private configuration, DB files, backups, env files or logs
+<FilesMatch "^(booking-config|crm-config|crm_store|\.env|\.git)">
   Require all denied
 </FilesMatch>
-<FilesMatch "\.(bak|orig|swp|sql|log|ini|sh)$">
+<FilesMatch "\.(bak|orig|swp|sql|sqlite|sqlite-wal|sqlite-shm|db|log|ini|sh)$">
   Require all denied
 </FilesMatch>
 
@@ -25,8 +25,10 @@ DirectorySlash Off
 <IfModule mod_rewrite.c>
   RewriteEngine On
 
-  # 0. Never rewrite API endpoints
+  # 0. Never rewrite API endpoints or private CRM admin panel
   RewriteRule ^api/ - [L]
+  RewriteRule ^admin$ /admin/ [R=301,L]
+  RewriteRule ^admin/ - [L]
 
   # Mark /stories* for X-Robots-Tag noindex, follow (prevents indexing template layout until real stories arrive)
   RewriteCond %{REQUEST_URI} ^/stories(?:/|$) [NC]
