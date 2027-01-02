@@ -176,7 +176,7 @@ if ($authed) {
 <meta name="robots" content="noindex,nofollow,noarchive">
 <title>Bold Overseas — CRM</title>
 <link rel="icon" type="image/png" href="/favicon.png" sizes="128x128">
-<link rel="stylesheet" href="/admin/assets/crm.css?v=5">
+<link rel="stylesheet" href="/admin/assets/crm.css?v=7">
 </head>
 <body>
 <?php if (!$configured): ?>
@@ -231,7 +231,7 @@ if ($authed) {
   <input type="hidden" name="action" value="logout">
 </form>
 <script id="bo-boot" type="application/json"><?= $bootJson ?></script>
-<script type="module" src="/admin/assets/crm.js?v=5"></script>
+<script type="module" src="/admin/assets/crm.js?v=7"></script>
 <?php endif; ?>
 </body>
 </html>

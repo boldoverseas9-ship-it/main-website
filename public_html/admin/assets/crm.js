@@ -45,8 +45,13 @@ if (bootEl) {
     [/kyrgyzstan/i, "KG", "iso-eu"],
   ];
 
+  const readPref = (k, fallback) => { try { return localStorage.getItem(k) || fallback; } catch { return fallback; } };
+  const savePref = (k, v) => { try { localStorage.setItem(k, v); } catch { /* ignore */ } };
+  const savedView = readPref("bo_crm_view", "overview");
+
   const state = {
-    view: "overview", // overview | board | bookings | list | insights | settings
+    view: ["overview", "board", "bookings", "list", "insights", "settings"].includes(savedView) ? savedView : "overview",
+    boardDensity: readPref("bo_crm_density", "compact") === "comfortable" ? "comfortable" : "compact",
     leads: Array.isArray(BOOT.leads) ? BOOT.leads : [],
     bookings: Array.isArray(BOOT.bookings) ? BOOT.bookings : [],
     bookingStatuses: BOOT.bookingStatuses || { confirmed: "Confirmed", completed: "Completed", no_show: "No Show", cancelled: "Cancelled" },
@@ -112,10 +117,13 @@ if (bootEl) {
   // ---------- Toast ----------
   const toastStack = el("div", { class: "toast-stack", "aria-live": "polite" });
   document.body.append(toastStack);
-  function toast(msg, isErr = false) {
+  function toast(msg, isErr = false, undoFn = null) {
     const t = el("div", { class: "toast" + (isErr ? " toast--err" : "") }, msg);
+    if (typeof undoFn === "function") {
+      t.append(el("button", { class: "toast__undo", type: "button", onclick: () => { t.remove(); undoFn(); } }, "Undo"));
+    }
     toastStack.append(t);
-    setTimeout(() => t.remove(), isErr ? 4200 : 2400);
+    setTimeout(() => t.remove(), undoFn ? 5200 : isErr ? 4200 : 2400);
   }
 
   // ---------- API ----------
@@ -180,6 +188,25 @@ if (bootEl) {
   }
   function isDueToday(lead) {
     return !!lead.follow_up && lead.follow_up === state.today && !["approved", "closed"].includes(lead.status);
+  }
+  function fmtShortDate(ymd) {
+    if (!ymd || !/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return ymd || "";
+    if (ymd === state.today) return "Today";
+    const [y, m, d] = ymd.split("-").map(Number);
+    const [ty, tm, td] = state.today.split("-").map(Number);
+    const diff = Math.round((Date.UTC(y, m - 1, d) - Date.UTC(ty, tm - 1, td)) / 86400000);
+    if (diff === 1) return "Tomorrow";
+    if (diff === -1) return "Yesterday";
+    return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" });
+  }
+  function isBookingIntake(intake) {
+    return /\d{1,2}\s+[A-Za-z]{3}\s+\d{4}.*IST/i.test(String(intake || ""));
+  }
+  function setView(v) {
+    state.view = v;
+    savePref("bo_crm_view", v);
+    state.mobileNavOpen = false;
+    render();
   }
   function greeting() {
     const h = Number(new Date().toLocaleString("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", hour12: false }));
@@ -263,15 +290,20 @@ if (bootEl) {
   }
 
   // ---------- Mutations ----------
-  async function moveLeadStage(id, targetStage) {
+  async function moveLeadStage(id, targetStage, isUndo = false) {
     const lead = getLead(id);
     if (!lead || lead.status === targetStage) return;
     const prev = lead.status;
     lead.status = targetStage;
     render();
     const res = await apiPost({ action: "update_lead", id, patch: { status: targetStage } });
-    if (res.ok) { replaceLead(res.data.lead); toast(`Moved to ${state.statuses[targetStage]}`); }
-    else { lead.status = prev; toast("Could not move lead.", true); }
+    if (res.ok) {
+      replaceLead(res.data.lead);
+      toast(isUndo ? `Restored to ${state.statuses[targetStage]}` : `Moved to ${state.statuses[targetStage]}`, false, isUndo ? null : () => moveLeadStage(id, prev, true));
+    } else {
+      lead.status = prev;
+      toast("Could not move lead.", true);
+    }
     render();
   }
   async function patchLead(id, patch, msg = "Saved") {
@@ -303,12 +335,12 @@ if (bootEl) {
       const q = input.value.trim().toLowerCase();
       const actions = [
         ["New Student Lead", "Action · N", () => openAddModal()],
-        ["Executive Overview", "View · 1", () => { state.view = "overview"; render(); }],
-        ["Pipeline Board (Kanban)", "View · 2", () => { state.view = "board"; render(); }],
-        ["Consultations & Bookings", "View · 3", () => { state.view = "bookings"; render(); }],
-        ["All Leads Table", "View · 4", () => { state.view = "list"; render(); }],
-        ["Founder Insights", "View · 5", () => { state.view = "insights"; render(); }],
-        ["Workspace Settings", "View · 6", () => { state.view = "settings"; render(); }],
+        ["Executive Overview", "View · 1", () => setView("overview")],
+        ["Pipeline Board (Kanban)", "View · 2", () => setView("board")],
+        ["Consultations & Bookings", "View · 3", () => setView("bookings")],
+        ["All Leads Table", "View · 4", () => setView("list")],
+        ["Founder Insights", "View · 5", () => setView("insights")],
+        ["Workspace Settings", "View · 6", () => setView("settings")],
         ["Export Leads CSV", "Download", () => { location.href = exportCsvUrl(); }],
       ].filter(([t]) => !q || t.toLowerCase().includes(q));
       const matchedLeads = state.leads.filter((l) => !q || [l.name, l.phone, l.email, l.destination, l.id].join(" ").toLowerCase().includes(q)).slice(0, 8);
@@ -422,17 +454,17 @@ if (bootEl) {
       el("button", {
         class: "nav__item" + (state.view === id ? " is-active" : ""),
         type: "button",
-        onclick: () => { state.view = id; state.mobileNavOpen = false; render(); },
+        onclick: () => setView(id),
       },
         el("span", { class: "nav__item-l" }, el("span", { class: "nav__ico" }, icon(ic)), label),
         badge ? el("span", { class: "nav__badge" + (isCoral ? " nav__badge--coral" : "") }, String(badge)) : null);
 
     return el("aside", { class: "sidebar" + (state.mobileNavOpen ? " is-open" : "") },
       el("div", { class: "sidebar__brand" },
-        el("span", { class: "sidebar__logo-box" }, el("img", { src: "/images/brand/bold-logo.png", alt: "Bold Overseas" })),
+        el("span", { class: "sidebar__logo-box" }, el("img", { class: "sidebar__logo", src: "/images/brand/bold-logo.png", alt: "Bold Overseas" })),
         el("div", { class: "sidebar__meta" },
-          el("span", { class: "sidebar__suite" }, "Bold Suite"),
-          el("span", { class: "sidebar__env" }, "Hyderabad"))),
+          el("span", { class: "sidebar__suite" }, "Suite"),
+          el("span", { class: "sidebar__env" }, "CRM"))),
       el("nav", { class: "nav-group", "aria-label": "Workspace" },
         el("div", { class: "nav-label" }, "Workspace"),
         navBtn("overview", "Overview", "home", overdue > 0 ? overdue : null, true),
@@ -458,7 +490,9 @@ if (bootEl) {
   function buildOverviewView(list) {
     const overdue = list.filter((l) => l.follow_up && l.follow_up < state.today && !["approved", "closed"].includes(l.status));
     const dueToday = list.filter(isDueToday);
+    const dueIds = new Set([...overdue, ...dueToday].map((l) => l.id));
     const newUn = list.filter((l) => l.status === "new");
+    const newUnUnique = newUn.filter((l) => !dueIds.has(l.id));
     const approved = list.filter((l) => l.status === "approved").length;
     const upcomingBk = state.bookings.filter((b) => b.status === "confirmed" && b.local_date >= state.today).slice(0, 5);
     const dateLabel = new Date().toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", weekday: "long", day: "numeric", month: "long", year: "numeric" });
@@ -512,12 +546,12 @@ if (bootEl) {
 
       el("div", { class: "ov-grid" },
         el("div", { class: "stack" },
-          qList("Overdue & Due Today", "coral", "bolt", [...overdue, ...dueToday], "All caught up — zero pending follow-ups.", (l) => el("span", { class: "chip chip--hot" }, l.follow_up === state.today ? "Today" : l.follow_up)),
-          qList("New Uncontacted Leads", "sky", "spark", newUn, "Zero new leads waiting — great response speed.", (l) => el("span", { class: "chip chip--sky" }, timeAgo(l.created_at))),
+          qList("Overdue & Due Today", "coral", "bolt", [...overdue, ...dueToday], "All caught up — zero pending follow-ups.", (l) => el("span", { class: "chip chip--hot" }, fmtShortDate(l.follow_up))),
+          qList("New Leads (Unscheduled)", "sky", "spark", newUnUnique, newUn.length ? "Every new lead already has a follow-up in the queue above." : "Zero new leads waiting — great response speed.", (l) => el("span", { class: "chip chip--sky" }, timeAgo(l.created_at))),
           el("section", { class: "panel" },
             el("div", { class: "panel__head" },
               el("div", { class: "panel__head-l" }, iconTile("calendar", "violet", true), el("h2", {}, "Upcoming Consultations")),
-              el("button", { class: "btn btn--sm btn--ghost", type: "button", onclick: () => { state.view = "bookings"; render(); } }, "Manage all")),
+              el("button", { class: "btn btn--sm btn--ghost", type: "button", onclick: () => setView("bookings") }, "Manage all")),
             upcomingBk.length
               ? el("div", { class: "qlist" }, upcomingBk.map((b) =>
                   el("div", { class: "qrow", onclick: () => { if (b.lead_id) { state.selectedId = b.lead_id; renderDrawer(); } } },
@@ -525,7 +559,7 @@ if (bootEl) {
                       avatar(b.name || "?"),
                       el("div", { class: "qrow__info" },
                         el("div", { class: "qrow__name" }, b.name),
-                        el("div", { class: "qrow__meta" }, `${b.local_date} · ${b.local_time} IST` + (b.destination ? ` · ${b.destination}` : "")))),
+                        el("div", { class: "qrow__meta" }, `${fmtShortDate(b.local_date)} · ${b.local_time} IST` + (b.destination ? ` · ${b.destination}` : "")))),
                     el("div", { class: "qrow__r" }, el("span", { class: "chip chip--violet" }, "Confirmed")))))
               : el("div", { class: "empty-sm" }, "No consultations scheduled yet — students booking on your website appear here automatically."))),
         el("section", { class: "panel" },
@@ -540,9 +574,9 @@ if (bootEl) {
             : el("div", { class: "empty-sm" }, "Activity appears here as leads arrive, move stages, or get contacted."))));
   }
 
-  // ---------- Spacious Kanban Board ----------
+  // ---------- Spacious / Compact Kanban Board ----------
   function buildBoardView(list) {
-    const board = el("div", { class: "board" });
+    const board = el("div", { class: "board" + (state.boardDensity === "compact" ? " board--compact" : "") });
     for (const stage of STAGE_KEYS) {
       const colLeads = list.filter((l) => l.status === stage);
       const cardsWrap = el("div", { class: "col__cards" });
@@ -552,6 +586,8 @@ if (bootEl) {
         for (const lead of colLeads) {
           const dp = docProgress(lead);
           const overdue = isOverdue(lead);
+          const isBookedChip = isBookingIntake(lead.intake);
+          const showFuChip = !!lead.follow_up && !isBookedChip;
           const card = el("article", {
             class: "kcard",
             draggable: "true",
@@ -572,9 +608,9 @@ if (bootEl) {
               el("span", { class: "prio-dot prio-" + lead.priority, title: "Priority: " + lead.priority })),
             el("div", { class: "kcard__chips" },
               countryBadge(lead.destination),
-              lead.intake ? el("span", { class: "chip" }, lead.intake) : null,
-              overdue ? el("span", { class: "chip chip--hot" }, lead.follow_up === state.today ? "Due today" : "Overdue") : null,
-              !overdue && lead.follow_up ? el("span", { class: "chip chip--violet" }, lead.follow_up) : null),
+              lead.intake ? el("span", { class: "chip" + (isBookedChip ? " chip--violet" : "") }, lead.intake.replace(", ", " · ").replace(/\b20(\d\d)\b/g, "'$1")) : null,
+              showFuChip && overdue ? el("span", { class: "chip chip--hot" }, fmtShortDate(lead.follow_up) === "Today" ? "Due today" : "Overdue · " + fmtShortDate(lead.follow_up)) : null,
+              showFuChip && !overdue ? el("span", { class: "chip chip--violet" }, fmtShortDate(lead.follow_up)) : null),
             el("div", { class: "docbar", title: `${dp.done} of ${dp.total} docs ready` },
               el("progress", { class: "bo-prog" + (dp.done === dp.total ? " bo-prog--green" : ""), max: "100", value: String(dp.pct), "aria-label": `${dp.done}/${dp.total} docs ready` }),
               el("span", {}, `${dp.done}/${dp.total}`)),
@@ -583,6 +619,8 @@ if (bootEl) {
                 lead.owner ? avatar(lead.owner, true) : null,
                 el("span", {}, lead.owner || timeAgo(lead.created_at))),
               el("div", { class: "kcard__acts", onclick: (e) => e.stopPropagation() },
+                el("select", { class: "input input--sm kcard__move-mob", "aria-label": "Move stage", onchange: (e) => moveLeadStage(lead.id, e.target.value) },
+                  STAGE_KEYS.map((s) => el("option", { value: s, selected: lead.status === s }, state.statuses[s]))),
                 lead.phone ? el("a", { class: "mini-act", href: telHref(lead.phone), title: "Call", onclick: () => logActivity(lead.id, "call", "Initiated phone call", true) }, icon("phone")) : null,
                 lead.phone ? el("a", { class: "mini-act mini-act--wa", href: waUrl(lead.phone, waTemplates(lead)[0].text), target: "_blank", rel: "noopener", title: "WhatsApp", onclick: () => logActivity(lead.id, "whatsapp", "Opened WhatsApp intro message", true) }, icon("wa")) : null)));
           cardsWrap.append(card);
@@ -733,7 +771,7 @@ if (bootEl) {
               el("td", { onclick: (e) => e.stopPropagation() }, el("select", { class: "input input--sm", onchange: (e) => moveLeadStage(l.id, e.target.value) }, STAGE_KEYS.map((s) => el("option", { value: s, selected: l.status === s }, state.statuses[s])))),
               el("td", {}, el("span", { class: "chip " + (l.priority === "hot" ? "chip--hot" : l.priority === "warm" ? "chip--warm" : "") }, state.priorities[l.priority])),
               el("td", {}, el("div", { class: "docbar" }, el("progress", { class: "bo-prog" + (dp.done === dp.total ? " bo-prog--green" : ""), max: "100", value: String(dp.pct) }), `${dp.done}/${dp.total}`)),
-              el("td", {}, l.follow_up ? el("span", { class: isOverdue(l) ? "chip chip--hot" : "chip" }, l.follow_up) : "—"),
+              el("td", {}, l.follow_up ? el("span", { class: isOverdue(l) ? "chip chip--hot" : "chip" }, fmtShortDate(l.follow_up)) : "—"),
               el("td", {}, l.owner ? el("div", { class: "kcard__owner" }, avatar(l.owner, true), l.owner) : "—"),
               el("td", { class: "ltable__sub" }, timeAgo(l.created_at)));
           }) : el("tr", {}, el("td", { colspan: 8, class: "empty-sm" }, "No matching leads."))))));
@@ -747,10 +785,13 @@ if (bootEl) {
       days.push(d.toISOString().slice(0, 10));
     }
     const counts = days.map((d) => list.filter((l) => String(l.created_at || "").slice(0, 10) === d).length);
-    const maxV = Math.max(2, ...counts);
-    const W = 720, H = 190, PX = 12, PY = 18;
+    const activeDays = counts.filter((c) => c > 0).length;
+    const maxRaw = Math.max(...counts, 0);
+    const maxV = Math.max(4, Math.ceil(maxRaw / 2) * 2);
+    const midV = maxV / 2;
+    const W = 720, H = 196, PL = 34, PR = 14, PY = 24;
     const pts = counts.map((v, i) => ({
-      x: PX + (i * (W - PX * 2)) / (days.length - 1),
+      x: PL + (i * (W - PL - PR)) / (days.length - 1),
       y: H - PY - (v / maxV) * (H - PY * 2),
       v, d: days[i],
     }));
@@ -763,20 +804,29 @@ if (bootEl) {
     const grad = svgEl("linearGradient", { id: "boAreaGrad", x1: "0", y1: "0", x2: "0", y2: "1" },
       svgEl("stop", { offset: "0%", "stop-color": "#1252a6", "stop-opacity": "0.28" }),
       svgEl("stop", { offset: "100%", "stop-color": "#1252a6", "stop-opacity": "0.0" }));
+    const yTick = (y, label, dash = false) => [
+      svgEl("line", { x1: PL, y1: y, x2: W - PR, y2: y, stroke: dash ? "rgba(11,31,61,0.07)" : "rgba(11,31,61,0.12)", ...(dash ? { "stroke-dasharray": "4 4" } : {}) }),
+      Object.assign(svgEl("text", { x: PL - 8, y: y + 4, "text-anchor": "end", fill: "#8a99ad", "font-size": "11", "font-weight": "600" }), { textContent: String(label) }),
+    ];
+    const peakLabels = pts.filter((p) => p.v > 0).map((p) =>
+      Object.assign(svgEl("text", { x: p.x, y: p.y - 10, "text-anchor": "middle", fill: "#0b3b7a", "font-size": "11", "font-weight": "800" }), { textContent: String(p.v) }));
     const svg = svgEl("svg", { class: "chart-svg", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "14-day lead intake chart" },
       svgEl("defs", {}, grad),
-      svgEl("line", { x1: PX, y1: H - PY, x2: W - PX, y2: H - PY, stroke: "rgba(11,31,61,0.1)", "stroke-width": "1" }),
-      svgEl("line", { x1: PX, y1: (H - PY) / 2 + 8, x2: W - PX, y2: (H - PY) / 2 + 8, stroke: "rgba(11,31,61,0.06)", "stroke-dasharray": "4 4" }),
+      ...yTick(H - PY, 0, false),
+      ...yTick(H / 2, midV, true),
+      ...yTick(PY, maxV, true),
       svgEl("path", { d: areaD, fill: "url(#boAreaGrad)" }),
       svgEl("path", { d: lineD, fill: "none", stroke: "#0b3b7a", "stroke-width": "2.6", "stroke-linecap": "round" }),
-      ...pts.map((p) => svgEl("circle", { cx: p.x, cy: p.y, r: p.v > 0 ? "4.5" : "2.5", fill: p.v > 0 ? "#ff595c" : "#fff", stroke: "#0b3b7a", "stroke-width": "1.6" }, svgEl("title", {}, `${p.d}: ${p.v} leads`))));
+      ...pts.map((p) => svgEl("circle", { cx: p.x, cy: p.y, r: p.v > 0 ? "4.5" : "2.5", fill: p.v > 0 ? "#ff595c" : "#fff", stroke: "#0b3b7a", "stroke-width": "1.6" }, svgEl("title", {}, `${p.d}: ${p.v} leads`))),
+      ...peakLabels);
 
     return el("section", { class: "panel span-full" },
       el("div", { class: "panel__head" },
         el("div", { class: "panel__head-l" }, iconTile("insights", "navy", true), el("h2", {}, "14-Day Lead Intake Trend")),
         el("span", { class: "chip" }, `${counts.reduce((a, b) => a + b, 0)} in last 14d`)),
       el("div", { class: "chart-box" }, svg,
-        el("div", { class: "chart-legend" }, el("span", {}, days[0]), el("span", {}, days[7]), el("span", {}, days[13]))));
+        el("div", { class: "chart-legend" }, el("span", {}, fmtShortDate(days[0])), el("span", {}, fmtShortDate(days[7])), el("span", {}, fmtShortDate(days[13]))),
+        activeDays <= 1 ? el("p", { class: "chart-hint" }, "Multi-day trend curves fill in automatically as leads arrive over coming days.") : null));
   }
 
   function buildBarsPanel(title, tone, ic, entries, total, mod = "") {
@@ -1051,7 +1101,11 @@ if (bootEl) {
       (state.q || state.dest !== "all" || state.priority !== "all" || state.owner !== "all")
         ? el("button", { class: "btn btn--sm btn--ghost", type: "button", onclick: () => { state.q = ""; state.dest = "all"; state.priority = "all"; state.owner = "all"; render(); } }, "Clear filters")
         : null,
-      el("span", { class: "filters-meta" }, `${list.length} of ${state.leads.length} leads`)) : null;
+      el("div", { class: "filters-meta" },
+        state.view === "board" ? el("div", { class: "seg", role: "group", "aria-label": "Board density" },
+          el("button", { class: "seg__btn" + (state.boardDensity === "compact" ? " is-active" : ""), type: "button", onclick: () => { state.boardDensity = "compact"; savePref("bo_crm_density", "compact"); render(); } }, "All 6 Fit"),
+          el("button", { class: "seg__btn" + (state.boardDensity === "comfortable" ? " is-active" : ""), type: "button", onclick: () => { state.boardDensity = "comfortable"; savePref("bo_crm_density", "comfortable"); render(); } }, "Spacious")) : null,
+        `${list.length} of ${state.leads.length} leads`)) : null;
 
     const views = {
       overview: () => buildOverviewView(list),
@@ -1097,7 +1151,7 @@ if (bootEl) {
     const map = { "1": "overview", "2": "board", "3": "bookings", "4": "list", "5": "insights", "6": "settings" };
     if (e.key === "/") { e.preventDefault(); openCmd(); }
     else if (e.key.toLowerCase() === "n") { e.preventDefault(); openAddModal(); }
-    else if (map[e.key]) { state.view = map[e.key]; render(); }
+    else if (map[e.key]) { setView(map[e.key]); }
   });
 
   render();
