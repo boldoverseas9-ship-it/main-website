@@ -1,0 +1,80 @@
+{
+  "$schema": "https://modelcontextprotocol.io/schemas/server-card.json",
+  "version": "1.0",
+  "protocolVersion": "2025-06-18",
+  "serverInfo": {
+    "name": "bold-overseas-web",
+    "title": "Bold Overseas",
+    "version": "1.0.0"
+  },
+  "description": "Read-only public MCP server for Bold Overseas, an overseas education consultancy in HITEC City, Hyderabad, India. Provides verified information on 12 study destinations, 5 core services, 12 study abroad guides, and official contact/consultation details.",
+  "iconUrl": "https://www.boldoverseas.com/favicon.png",
+  "documentationUrl": "https://www.boldoverseas.com/llms.txt",
+  "transport": {
+    "type": "streamable-http",
+    "endpoint": "/api/mcp.php"
+  },
+  "capabilities": {
+    "tools": {},
+    "resources": {}
+  },
+  "resources": [
+    {
+      "name": "llms_txt",
+      "title": "Bold Overseas Site Summary",
+      "uri": "https://www.boldoverseas.com/llms.txt",
+      "description": "Concise structured summary of Bold Overseas destinations, services, guides, and official contact details.",
+      "mimeType": "text/plain"
+    },
+    {
+      "name": "homepage_markdown",
+      "title": "Bold Overseas Homepage (Markdown)",
+      "uri": "https://www.boldoverseas.com/index.md",
+      "description": "Token-efficient Markdown representation of the Bold Overseas homepage.",
+      "mimeType": "text/markdown"
+    }
+  ],
+  "tools": [
+    {
+      "name": "list_study_destinations",
+      "title": "List Study Destinations",
+      "description": "List the 12 study abroad destinations covered by Bold Overseas with canonical guide URLs.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "list_services",
+      "title": "List Services",
+      "description": "List Bold Overseas' 5 core overseas education services with canonical URLs.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "search_study_guides",
+      "title": "Search Study Guides",
+      "description": "Search Bold Overseas' 12 published 2027 study abroad, visa, scholarship, loan, and test-prep guides by keyword.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Optional keyword such as UK, Germany, APS, MBBS, USA, Canada, IELTS, loan, scholarship, or intake."
+          }
+        }
+      }
+    },
+    {
+      "name": "get_contact_and_consultation_info",
+      "title": "Get Contact & Consultation Info",
+      "description": "Return Bold Overseas' verified Hyderabad office address, phone, WhatsApp, email, and consultation booking URL.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    }
+  ]
+}

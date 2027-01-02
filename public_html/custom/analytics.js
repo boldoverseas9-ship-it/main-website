@@ -7,8 +7,9 @@
 // PRIVACY & RELEASE GUARDRAILS:
 // 1. Production stays HARD-DISABLED (productionEnabled: false on www.boldoverseas.com / boldoverseas.com)
 //    until legal policy approval, GTM/GA4 staging QA, and explicit deployment authorization.
-// 2. Staging-only validation is enabled (stagingEnabled: true) strictly on allowlisted staging/local hosts:
-//    localhost, 127.0.0.1, staging.boldoverseas.com, preview.boldoverseas.com, *.hostingersite.com.
+// 2. Staging-only validation is enabled (stagingEnabled: true) strictly on remote staging hosts:
+//    staging.boldoverseas.com, preview.boldoverseas.com, *.hostingersite.com.
+//    localhost / 127.0.0.1 / *.local are HARD-EXCLUDED so local testing NEVER pollutes real GA4 reports.
 // 3. Microsoft Clarity stays HARD-DISABLED everywhere (clarityEnabled: false) pending under-18 review.
 // 4. Rejecting or withdrawing consent sets Google's ga-disable-* kill-switch, Consent Mode denied,
 //    Clarity consentv2 denied + stop(), purges first-party tracking cookies, and reloads the tab if a
@@ -45,7 +46,10 @@
   DEST_NAMES.add("unspecified");
 
   const PROD_HOSTS = new Set(["www.boldoverseas.com", "boldoverseas.com"]);
-  const DEFAULT_STAGING_HOSTS = ["localhost", "127.0.0.1", "staging.boldoverseas.com", "preview.boldoverseas.com"];
+  // Only remote staging hosts send GA4 hits by default — localhost/127.0.0.1 NEVER pollute real GA4 data.
+  // To opt in locally for debugging, explicitly set window.BO_ANALYTICS = { stagingHosts: ["127.0.0.1"] } before loading.
+  const LOCAL_DEV_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+  const DEFAULT_STAGING_HOSTS = ["staging.boldoverseas.com", "preview.boldoverseas.com"];
   const HOSTINGER_STAGING_RE = /^[a-z0-9-]+\.hostingersite\.com$/i;
 
   const DEFAULTS = {
@@ -53,6 +57,7 @@
     productionEnabled: false, // HARD OFF on www.boldoverseas.com & boldoverseas.com until authorized
     stagingEnabled: true, // Active ONLY on allowlisted staging/local hosts for GTM/GA4 validation
     stagingHosts: DEFAULT_STAGING_HOSTS.slice(),
+    allowLocalTracking: false, // Never pollute GA4 from localhost / 127.0.0.1 / *.local dev tabs
     clarityEnabled: false, // Hard lock: keep false everywhere pending under-18 targeting confirmation
     primaryContainer: "gtm",
     gtmId: "GTM-TZFXZX43",
@@ -86,6 +91,7 @@
     if (Array.isArray(ANALYTICS.stagingHosts) && ANALYTICS.stagingHosts.some((h) => String(h).toLowerCase() === host)) {
       return "staging";
     }
+    if (LOCAL_DEV_HOSTS.has(host) || host.endsWith(".local")) return "local";
     return "unknown";
   }
 
@@ -677,11 +683,30 @@
     if (dialogEl && dialogEl.open) dialogEl.close();
   }
 
+  const COOKIE_ICON_SVG =
+    '<svg viewBox="0 0 36 36" width="24" height="24" fill="none" aria-hidden="true">' +
+    '<path d="M18 4.25c-7.6 0-13.75 6.16-13.75 13.75S10.4 31.75 18 31.75 31.75 25.6 31.75 18c0-.9-.09-1.78-.25-2.63a3.7 3.7 0 0 1-4.32-3.44 3.45 3.45 0 0 1-3.95-3.95 3.7 3.7 0 0 1-3.36-3.65A13.9 13.9 0 0 0 18 4.25Z" fill="#0b3b7a"/>' +
+    '<circle cx="13" cy="13.2" r="2" fill="#ffffff"/>' +
+    '<circle cx="20.4" cy="18.2" r="2.2" fill="#ff595c"/>' +
+    '<circle cx="12.5" cy="22.4" r="1.65" fill="#ecf2f7"/>' +
+    '<circle cx="20.8" cy="25.6" r="1.45" fill="#ffffff" fill-opacity="0.88"/>' +
+    '<circle cx="25.8" cy="19.6" r="1.15" fill="#ecf2f7" fill-opacity="0.85"/>' +
+    '<circle cx="27.8" cy="8.4" r="1.45" fill="#ff595c"/>' +
+    '<circle cx="30.8" cy="11.6" r="1" fill="#0b3b7a"/>' +
+    '</svg>';
+
+  function cookieEmblem(sizeClass) {
+    const icon = makeEl("span", { class: "bo-cc-icon" + (sizeClass ? " " + sizeClass : ""), "aria-hidden": "true" });
+    icon.innerHTML = COOKIE_ICON_SVG;
+    return icon;
+  }
+
   function ensureBanner() {
     if (!ANALYTICS.showBanner || prefs.decided || bannerEl || !document.body) return;
+    const onPolicyPage = normPath(location.pathname) === "/legal/privacy-policy";
     const bannerCopy = ANALYTICS.clarityEnabled
-      ? "We use essential storage to keep this site working. With your permission, we also use optional analytics (Google Analytics via GTM) and session insights (Microsoft Clarity, with sensitive form fields masked). "
-      : "We use essential storage to keep this site working. With your permission, we also use optional analytics (Google Analytics via GTM) to understand how visitors use our guides. ";
+      ? "Essential cookies keep the site working; optional analytics & insights need consent."
+      : "Essential cookies keep the site working; optional analytics need your consent.";
     bannerEl = makeEl(
       "aside",
       {
@@ -693,12 +718,22 @@
       makeEl(
         "div",
         { class: "bo-cc__inner" },
-        makeEl("p", { class: "bo-cc__eyebrow" }, "Privacy & Cookies"),
         makeEl(
-          "p",
-          { class: "bo-cc__text" },
-          bannerCopy,
-          makeEl("a", { class: "bo-cc__link", href: "/legal/privacy-policy" }, "Privacy & Cookie Policy")
+          "div",
+          { class: "bo-cc__lead" },
+          cookieEmblem(),
+          makeEl(
+            "div",
+            { class: "bo-cc__copy" },
+            makeEl("p", { class: "bo-cc__title" }, "Cookies & Privacy"),
+            makeEl(
+              "p",
+              { class: "bo-cc__text" },
+              bannerCopy,
+              onPolicyPage ? null : " ",
+              onPolicyPage ? null : makeEl("a", { class: "bo-cc__link", href: "/legal/privacy-policy" }, "Privacy Policy")
+            )
+          )
         ),
         makeEl(
           "div",
@@ -707,31 +742,35 @@
             "button",
             {
               type: "button",
-              class: "bo-cc__btn bo-cc__btn--primary",
-              "data-bo-cc": "accept",
-              onclick: () => setPreferences({ analytics: true, clarity: ANALYTICS.clarityEnabled }),
-            },
-            "Accept all"
-          ),
-          makeEl(
-            "button",
-            {
-              type: "button",
-              class: "bo-cc__btn bo-cc__btn--secondary",
-              "data-bo-cc": "reject",
-              onclick: () => setPreferences({ analytics: false, clarity: false }),
-            },
-            "Reject all"
-          ),
-          makeEl(
-            "button",
-            {
-              type: "button",
               class: "bo-cc__manage",
               "data-bo-cc": "manage",
               onclick: () => openConsentPreferences(),
             },
-            "Manage preferences"
+            "Manage"
+          ),
+          makeEl(
+            "div",
+            { class: "bo-cc__btns" },
+            makeEl(
+              "button",
+              {
+                type: "button",
+                class: "bo-cc__btn bo-cc__btn--secondary",
+                "data-bo-cc": "reject",
+                onclick: () => setPreferences({ analytics: false, clarity: false }),
+              },
+              "Decline"
+            ),
+            makeEl(
+              "button",
+              {
+                type: "button",
+                class: "bo-cc__btn bo-cc__btn--primary",
+                "data-bo-cc": "accept",
+                onclick: () => setPreferences({ analytics: true, clarity: ANALYTICS.clarityEnabled }),
+              },
+              "Accept"
+            )
           )
         )
       )
@@ -777,8 +816,18 @@
       makeEl(
         "div",
         { class: "bo-cc-dlg__head" },
-        makeEl("h2", { id: "bo-cc-dlg-title" }, "Cookie Preferences"),
-        makeEl("p", {}, "Choose which optional measurement tools you allow on boldoverseas.com. You can update or withdraw your choice anytime from the footer."),
+        makeEl(
+          "div",
+          { class: "bo-cc-dlg__brand" },
+          cookieEmblem("bo-cc-icon--sm"),
+          makeEl(
+            "div",
+            { class: "bo-cc-dlg__titles" },
+            makeEl("span", { class: "bo-cc-dlg__eyebrow" }, "Privacy & Cookies"),
+            makeEl("h2", { id: "bo-cc-dlg-title" }, "Cookie Preferences"),
+            makeEl("p", {}, "Update or withdraw your choices anytime from the footer.")
+          )
+        ),
         makeEl(
           "button",
           {
@@ -793,29 +842,33 @@
       makeEl(
         "div",
         { class: "bo-cc-dlg__body" },
-        toggleRow(
-          "Strictly necessary",
-          "Always active. Required for site navigation, booking safety, and remembering your privacy preferences.",
-          makeEl("span", { class: "bo-cc-badge" }, "Always on")
+        makeEl(
+          "div",
+          { class: "bo-cc-group" },
+          toggleRow(
+            "Essential cookies",
+            "Required for navigation, booking protection, and remembering your privacy preference.",
+            makeEl("span", { class: "bo-cc-badge" }, "Always on")
+          ),
+          toggleRow(
+            "Analytics",
+            "Anonymous page visits and guide usage via Google Analytics. Names, emails, phone numbers, and form values are never sent.",
+            makeEl("label", { class: "bo-cc-switch", for: "bo-cc-analytics" }, analyticsToggle, makeEl("span", { class: "bo-cc-switch__track", "aria-hidden": "true" }))
+          ),
+          clarityToggle
+            ? toggleRow(
+                "Session insights",
+                "Helps spot layout issues across devices with Microsoft Clarity. Form inputs, booking details, and alerts are strictly masked.",
+                makeEl("label", { class: "bo-cc-switch", for: "bo-cc-clarity" }, clarityToggle, makeEl("span", { class: "bo-cc-switch__track", "aria-hidden": "true" }))
+              )
+            : null
         ),
-        toggleRow(
-          "Analytics (Google Analytics via GTM)",
-          "Helps us understand which destination guides and services are useful and whether enquiry or booking submissions succeed. No names, emails, phone numbers, or form text are sent.",
-          makeEl("label", { class: "bo-cc-switch", for: "bo-cc-analytics" }, analyticsToggle, makeEl("span", { class: "bo-cc-switch__track", "aria-hidden": "true" }))
-        ),
-        clarityToggle
-          ? toggleRow(
-              "Session insights (Microsoft Clarity)",
-              "Helps us identify usability issues and broken layouts across devices. Form inputs, booking confirmations, and toast messages are masked.",
-              makeEl("label", { class: "bo-cc-switch", for: "bo-cc-clarity" }, clarityToggle, makeEl("span", { class: "bo-cc-switch__track", "aria-hidden": "true" }))
-            )
-          : null,
         makeEl(
           "p",
           { class: "bo-cc-dlg__note" },
-          "Read our ",
+          "See our ",
           makeEl("a", { href: "/legal/privacy-policy" }, "Privacy Policy & Terms"),
-          " for details on how enquiries, bookings, and browser storage are handled."
+          " for how enquiries, bookings, and browser storage are handled."
         )
       ),
       makeEl(
@@ -825,31 +878,35 @@
           "button",
           {
             type: "button",
-            class: "bo-cc__btn bo-cc__btn--secondary",
+            class: "bo-cc__btn bo-cc__btn--secondary bo-cc-dlg__decline",
             "data-bo-cc-dlg": "reject",
             onclick: () => setPreferences({ analytics: false, clarity: false }),
           },
-          "Reject all"
+          "Decline all"
         ),
         makeEl(
-          "button",
-          {
-            type: "button",
-            class: "bo-cc__btn bo-cc__btn--secondary",
-            "data-bo-cc-dlg": "save",
-            onclick: () => setPreferences({ analytics: analyticsToggle.checked, clarity: clarityToggle ? clarityToggle.checked : false }),
-          },
-          "Save preferences"
-        ),
-        makeEl(
-          "button",
-          {
-            type: "button",
-            class: "bo-cc__btn bo-cc__btn--primary",
-            "data-bo-cc-dlg": "accept",
-            onclick: () => setPreferences({ analytics: true, clarity: ANALYTICS.clarityEnabled }),
-          },
-          "Accept all"
+          "div",
+          { class: "bo-cc-dlg__foot-right" },
+          makeEl(
+            "button",
+            {
+              type: "button",
+              class: "bo-cc__btn bo-cc__btn--subtle",
+              "data-bo-cc-dlg": "save",
+              onclick: () => setPreferences({ analytics: analyticsToggle.checked, clarity: clarityToggle ? clarityToggle.checked : false }),
+            },
+            "Save choices"
+          ),
+          makeEl(
+            "button",
+            {
+              type: "button",
+              class: "bo-cc__btn bo-cc__btn--primary",
+              "data-bo-cc-dlg": "accept",
+              onclick: () => setPreferences({ analytics: true, clarity: ANALYTICS.clarityEnabled }),
+            },
+            "Accept all"
+          )
         )
       )
     );

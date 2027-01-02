@@ -1,5 +1,7 @@
 User-agent: *
+Content-Signal: search=yes, ai-input=yes, ai-train=no
 Allow: /
+Allow: /api/mcp.php
 Disallow: /api/
 Disallow: /404
 Disallow: /404.html

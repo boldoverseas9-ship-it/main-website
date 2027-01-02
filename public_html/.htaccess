@@ -7,6 +7,7 @@ AddType font/woff2 .woff2
 AddType image/webp .webp
 AddType image/avif .avif
 AddType application/manifest+json .webmanifest
+AddType "text/markdown; charset=utf-8" .md
 
 # Never expose booking configuration, backups, env files or logs
 <FilesMatch "^(booking-config|\.env|\.git)">
@@ -19,9 +20,19 @@ AddType application/manifest+json .webmanifest
 DirectoryIndex index.html
 ErrorDocument 404 /404.html
 Options -Indexes
+DirectorySlash Off
 
 <IfModule mod_rewrite.c>
   RewriteEngine On
+
+  # 0. Never rewrite API endpoints
+  RewriteRule ^api/ - [L]
+
+  # 0b. Content negotiation for AI agents: serve lightweight Markdown (~4 KB) on homepage
+  #     only when client explicitly requests Accept: text/markdown. Normal browsers get HTML.
+  RewriteCond %{HTTP_ACCEPT} text/markdown [NC]
+  RewriteCond %{REQUEST_URI} ^/(?:index\.html)?$ [NC]
+  RewriteRule ^ /index.md [L]
 
   # 1. Production: direct SINGLE-HOP 301 for legacy & broken URLs to final HTTPS www canonical.
   #    (Eliminates HTTP -> HTTPS -> path 2-hop chains on boldoverseas.com / www.boldoverseas.com.)
@@ -36,7 +47,25 @@ Options -Indexes
   RewriteCond %{HTTP_HOST} ^(?:www\.)?boldoverseas\.com$ [NC]
   RewriteRule ^(?:privacy-policy|terms|terms-of-service|legal(?:/terms-of-use|/cookie-policy)?)/?$ https://www.boldoverseas.com/legal/privacy-policy [R=301,L,NC]
 
-  # 2. Production: force HTTPS + canonical www host in a single 301 hop.
+  # 2. Production: normalize explicit /index.html and trailing slashes in a single 301 hop.
+  #    Uses THE_REQUEST so internal rewrites to $1/index.html NEVER loop.
+  #    Verify on Hostinger LiteSpeed staging before deploying to production.
+  RewriteCond %{HTTP_HOST} ^(?:www\.)?boldoverseas\.com$ [NC]
+  RewriteCond %{THE_REQUEST} \s/+index\.html[?\s] [NC]
+  RewriteRule ^index\.html$ https://www.boldoverseas.com/ [R=301,L]
+
+  RewriteCond %{HTTP_HOST} ^(?:www\.)?boldoverseas\.com$ [NC]
+  RewriteCond %{THE_REQUEST} \s/+(.+?)/index\.html[?\s] [NC]
+  RewriteCond %{REQUEST_URI} !^/(?:api|404)/ [NC]
+  RewriteRule ^ https://www.boldoverseas.com/%1 [R=301,L]
+
+  RewriteCond %{HTTP_HOST} ^(?:www\.)?boldoverseas\.com$ [NC]
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteCond %{REQUEST_URI} !^/(?:api|404)/ [NC]
+  RewriteCond %{THE_REQUEST} \s/+(.+?)/+[?\s]
+  RewriteRule ^ https://www.boldoverseas.com/%1 [R=301,L]
+
+  # 3. Production: force HTTPS + canonical www host in a single 301 hop.
   RewriteCond %{HTTP_HOST} ^boldoverseas\.com$ [NC]
   RewriteRule ^ https://www.boldoverseas.com%{REQUEST_URI} [R=301,L]
 
@@ -45,7 +74,7 @@ Options -Indexes
   RewriteCond %{HTTP:X-Forwarded-Proto} !https
   RewriteRule ^ https://www.boldoverseas.com%{REQUEST_URI} [R=301,L]
 
-  # 3. Staging / other hosts: enforce HTTPS (when not already HTTPS) and relative legacy 301s
+  # 4. Staging / other hosts: enforce HTTPS (when not already HTTPS) and relative legacy/canonical 301s
   RewriteCond %{HTTP_HOST} !^(?:www\.)?boldoverseas\.com$ [NC]
   RewriteCond %{HTTPS} !=on
   RewriteCond %{HTTP:X-Forwarded-Proto} !https
@@ -57,16 +86,26 @@ Options -Indexes
   RewriteRule ^testimonials/?$ /stories [R=301,L,NC]
   RewriteRule ^(?:privacy-policy|terms|terms-of-service|legal(?:/terms-of-use|/cookie-policy)?)/?$ /legal/privacy-policy [R=301,L,NC]
 
-  # 4. Never rewrite API endpoints
-  RewriteRule ^api/ - [L]
+  RewriteCond %{HTTP_HOST} !^(?:www\.)?boldoverseas\.com$ [NC]
+  RewriteCond %{THE_REQUEST} \s/+index\.html[?\s] [NC]
+  RewriteRule ^index\.html$ / [R=301,L]
 
-  # 5. Clean URLs: /about -> /about/index.html (without a redirect)
-  #    NOTE: Trailing-slash 301 stripping requires testing `DirectorySlash Off` on
-  #    Hostinger staging first to prevent Apache/LiteSpeed mod_dir redirect loops.
-  #    All internal HTML links are root-relative clean URLs without trailing slashes.
+  RewriteCond %{HTTP_HOST} !^(?:www\.)?boldoverseas\.com$ [NC]
+  RewriteCond %{THE_REQUEST} \s/+(.+?)/index\.html[?\s] [NC]
+  RewriteCond %{REQUEST_URI} !^/(?:api|404)/ [NC]
+  RewriteRule ^ /%1 [R=301,L]
+
+  RewriteCond %{HTTP_HOST} !^(?:www\.)?boldoverseas\.com$ [NC]
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteCond %{REQUEST_URI} !^/(?:api|404)/ [NC]
+  RewriteCond %{THE_REQUEST} \s/+(.+?)/+[?\s]
+  RewriteRule ^ /%1 [R=301,L]
+
+  # 5. Clean URLs: /about -> /about/index.html (without a redirect; safe with DirectorySlash Off)
+  #    Requires non-empty path (.+?) so "/" is served directly by DirectoryIndex index.html.
   RewriteCond %{REQUEST_FILENAME} !-f
   RewriteCond %{REQUEST_FILENAME}/index.html -f
-  RewriteRule ^(.*?)/?$ $1/index.html [L]
+  RewriteRule ^(.+?)/?$ $1/index.html [L]
 </IfModule>
 
 <IfModule mod_headers.c>
@@ -81,9 +120,20 @@ Options -Indexes
   Header always set Strict-Transport-Security "max-age=31536000" env=HTTPS
 
   # Prevent search indexing of API endpoints and the 404 document
-  <FilesMatch "^(404\.html|booking\.php)$">
+  <FilesMatch "^(404\.html|booking\.php|mcp\.php)$">
     Header set X-Robots-Tag "noindex, nofollow"
   </FilesMatch>
+
+  # Advertise AI/agent resources (RFC 8288 Link header) and vary cache by Accept for Markdown negotiation
+  <Files "index.html">
+    Header set Link '</llms.txt>; rel="describedby"; type="text/plain", </index.md>; rel="alternate"; type="text/markdown", </.well-known/mcp/server-card.json>; rel="describedby"; type="application/json"'
+    Header append Vary "Accept"
+  </Files>
+  <Files "index.md">
+    Header set Content-Type "text/markdown; charset=utf-8"
+    Header append Vary "Accept"
+    Header set Cache-Control "public, max-age=3600"
+  </Files>
 
   # Tiered caching to prevent stale mutable site assets while caching immutable media/fonts
   <FilesMatch "\.(woff|woff2|webp|avif)$">
@@ -104,9 +154,9 @@ Options -Indexes
 </IfModule>
 
 <IfModule mod_deflate.c>
-  AddOutputFilterByType DEFLATE text/html text/plain text/css text/javascript application/javascript application/json application/xml text/xml application/manifest+json image/svg+xml image/x-icon
+  AddOutputFilterByType DEFLATE text/html text/plain text/markdown text/css text/javascript application/javascript application/json application/xml text/xml application/manifest+json image/svg+xml image/x-icon
 </IfModule>
 
 <IfModule mod_brotli.c>
-  AddOutputFilterByType BROTLI_COMPRESS text/html text/plain text/css text/javascript application/javascript application/json application/xml text/xml application/manifest+json image/svg+xml image/x-icon
+  AddOutputFilterByType BROTLI_COMPRESS text/html text/plain text/markdown text/css text/javascript application/javascript application/json application/xml text/xml application/manifest+json image/svg+xml image/x-icon
 </IfModule>

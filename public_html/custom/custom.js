@@ -256,9 +256,9 @@
           el("h2", { class: "bo-book__title" }, b.cardTitle || "Personal consultation"),
           el("p", { class: "bo-lead" }, b.cardText),
           el("ul", { class: "bo-book__stats" },
-            el("li", {}, el("b", {}, "15,000+"), "Students guided"),
-            el("li", {}, el("b", {}, "98%"), "Visa success"),
-            el("li", {}, el("b", {}, "300+"), "Partner universities")),
+            el("li", {}, el("b", {}, "1:1"), "Personal counselling"),
+            el("li", {}, el("b", {}, "Full"), "Visa doc support"),
+            el("li", {}, el("b", {}, "12"), "Destination guides")),
           el("div", { class: "bo-book__actions" },
             el("a", { class: "bo-btn bo-btn--dark", href: C.phoneHref }, "Call us"),
             C.whatsapp ? el("a", { class: "bo-btn bo-btn--wa", href: C.whatsapp, target: "_blank", rel: "noopener" }, "WhatsApp us") : null)),
@@ -324,7 +324,10 @@
     };
     function update() {
       submit.disabled = !st.slot;
-      picked.textContent = st.slot ? "Your consultation: " + whenText() + " · 30 min" : "";
+      submit.textContent = st.configured ? "Confirm booking" : "Request consultation";
+      picked.textContent = st.slot
+        ? (st.configured ? "Your consultation: " : "Preferred time (pending confirmation): ") + whenText() + " · 30 min"
+        : "";
     }
     function renderDays() {
       days.replaceChildren(...[...st.byDay.keys()].map((k) => {
@@ -354,7 +357,11 @@
       }
       if (!st.byDay.has(st.day)) st.day = st.byDay.keys().next().value || null;
       st.slot = null;
-      status.textContent = st.byDay.size ? "" : "No open times right now. Please call " + C.phone + " or WhatsApp us.";
+      status.textContent = !st.byDay.size
+        ? "No open times right now. Please call " + C.phone + " or WhatsApp us."
+        : st.configured
+          ? ""
+          : "Online calendar booking is not active yet. Submitting sends a consultation request — not a confirmed slot. Our team will confirm your time by phone, email, or WhatsApp.";
       renderDays(); renderTimes();
     }
 
@@ -365,7 +372,7 @@
       const f = Object.fromEntries(new FormData(form));
       const when = whenText();
       if (!st.configured) { // no Calendly key yet: send the request instead
-        sendEnquiry({ "Consultation request": when, Name: f.name, Email: f.email, Mobile: f.phone, Destination: f.destination || "-", ...(f.message ? { Message: f.message } : {}), Page: location.pathname }, form, { leadSource: "booking_request_fallback", destination: f.destination });
+        sendEnquiry({ "Consultation request (pending confirmation)": when, Name: f.name, Email: f.email, Mobile: f.phone, Destination: f.destination || "-", ...(f.message ? { Message: f.message } : {}), Page: location.pathname }, form, { leadSource: "booking_request_fallback", destination: f.destination, submitBtn: submit, idleText: "Request consultation" });
         return;
       }
       if (form.dataset.boSubmitting === "1") return;
@@ -396,7 +403,7 @@
       } finally {
         delete form.dataset.boSubmitting;
       }
-      submit.textContent = "Confirm booking";
+      submit.textContent = st.configured ? "Confirm booking" : "Request consultation";
       update();
     });
     load();
@@ -537,6 +544,8 @@
     for (const item of P.nav || []) {
       for (const a of $$("nav a, a[data-framer-name*='Menu'], [data-framer-name*='Menu'] a")) {
         if (a.textContent.trim() !== item.after) continue;
+        const navRoot = a.closest("nav") || a.parentElement?.parentElement;
+        if (navRoot && navRoot.querySelector(`a[href="${item.href}"]:not([data-bo-nav-clone])`) && !navRoot.querySelector(`[data-bo-nav="${item.text}"]`)) continue;
         const box = a.parentElement;
         if (!box || box.nextElementSibling?.dataset?.boNav === item.text) continue;
         const clone = box.cloneNode(true);
@@ -545,6 +554,7 @@
         const link = clone.matches("a") ? clone : clone.querySelector("a");
         if (!link) continue;
         link.setAttribute("href", item.href);
+        link.setAttribute("data-bo-nav-clone", "");
         const walker = document.createTreeWalker(clone, NodeFilter.SHOW_TEXT);
         while (walker.nextNode()) if (walker.currentNode.nodeValue.trim() === item.after) walker.currentNode.nodeValue = walker.currentNode.nodeValue.replace(item.after, item.text);
         box.after(clone);
@@ -681,8 +691,16 @@
     whatsapp: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 14.4c-.3-.1-1.8-.9-2-1-.3-.1-.5-.1-.7.1-.2.3-.8 1-.9 1.2-.2.2-.3.2-.6.1-.3-.1-1.2-.5-2.4-1.5-.9-.8-1.5-1.8-1.6-2.1-.2-.3 0-.5.1-.6l.4-.5c.2-.2.2-.3.3-.5.1-.2 0-.4 0-.5l-.9-2.2c-.2-.6-.5-.5-.7-.5h-.6c-.2 0-.5.1-.8.4-.3.3-1 1-1 2.5s1.1 2.9 1.2 3.1c.1.2 2.1 3.2 5.1 4.5.7.3 1.3.5 1.7.6.7.2 1.4.2 1.9.1.6-.1 1.8-.7 2-1.4.2-.7.2-1.3.2-1.4-.1-.2-.3-.3-.6-.4zM12 21.8c-1.8 0-3.5-.5-5-1.4l-.4-.2-3.7 1 1-3.6-.2-.4A9.8 9.8 0 1 1 12 21.8zm8.4-18.3A11.8 11.8 0 0 0 1.8 17.7L.1 24l6.4-1.7A11.8 11.8 0 0 0 24 12c0-3.2-1.2-6.1-3.5-8.4z"/></svg>',
   };
   function siteFooter() {
-    const links = [["Home", "/"], ["About us", "/about"], ["Destinations", "/destinations"], ["Services", "/services"], ["Success stories", "/stories"], ["Blog", "/insights"], ["Resources", "/resources"], ["Contact", "/contact"]];
+    const links = [["Home", "/"], ["About us", "/about"], ["Destinations", "/destinations"], ["Blog", "/insights"], ["Resources", "/resources"], ["Contact", "/contact"], ["Book a consultation", "/book-consultation"]];
+    const svcLinks = [
+      ["University Admissions", "/services/university-admissions"],
+      ["Education Loans", "/services/education-loans"],
+      ["Student Visa Assistance", "/services/student-visa-assistance"],
+      ["Test Preparation", "/services/test-preparation"],
+      ["Study Abroad Counselling", "/services/study-abroad-counselling"],
+    ];
     const dests = (DATA.destinations || []).slice(0, 6);
+    const totalDests = (DATA.destinations || []).length;
     return el("div", { class: "bo-foot", "data-bo": "footer" },
       el("div", { class: "bo-foot__grid" },
         el("div", { class: "bo-foot__brand" },
@@ -694,8 +712,12 @@
             C.whatsapp ? el("a", { href: C.whatsapp, target: "_blank", rel: "noopener", "aria-label": "WhatsApp", html: ICONS.whatsapp }) : null)),
         el("div", { class: "bo-foot__col" }, el("h4", {}, "Quick links"),
           el("ul", {}, links.map(([t, h]) => el("li", {}, el("a", { href: h }, t))))),
+        el("div", { class: "bo-foot__col" }, el("h4", {}, "Services"),
+          el("ul", {}, svcLinks.map(([t, h]) => el("li", {}, el("a", { href: h }, t))),
+            el("li", {}, el("a", { class: "bo-foot__all", href: "/services" }, "All services →")))),
         el("div", { class: "bo-foot__col" }, el("h4", {}, "Study destinations"),
-          el("ul", {}, dests.map((d) => el("li", {}, el("a", { href: `/destinations/${d.slug}` }, d.flag ? el("img", { src: d.flag, alt: "", width: 20, height: 14, loading: "lazy" }) : null, d.name))))),
+          el("ul", {}, dests.map((d) => el("li", {}, el("a", { href: `/destinations/${d.slug}` }, d.flag ? el("img", { src: d.flag, alt: "", width: 20, height: 14, loading: "lazy" }) : null, d.name))),
+            totalDests > 6 ? el("li", {}, el("a", { class: "bo-foot__all", href: "/destinations" }, `View all ${totalDests} destinations →`)) : null)),
         el("div", { class: "bo-foot__col bo-foot__contact" }, el("h4", {}, "Contact us"),
           el("a", { href: C.mapUrl || "#", target: "_blank", rel: "noopener" }, (C.addressLines || []).map((l, i) => [i ? el("br") : null, l])),
           el("a", { href: C.phoneHref || "tel:" + (C.phone || "").replace(/\s/g, "") }, C.phone),
@@ -743,6 +765,9 @@
   async function sendEnquiry(fields, form, meta = {}) {
     if (form && form.dataset.boSubmitting === "1") return;
     if (form) form.dataset.boSubmitting = "1";
+    const btn = meta.submitBtn || (form && form.querySelector('button[type="submit"], input[type="submit"]'));
+    const prevText = meta.idleText || (btn && btn.tagName === "BUTTON" ? btn.textContent : "");
+    if (btn) { btn.disabled = true; if (btn.tagName === "BUTTON") btn.textContent = "Sending…"; }
     const cfg = SITE.form || {};
     if (cfg.endpoint) {
       try {
@@ -761,7 +786,9 @@
         const leadSource = meta.leadSource || String(form.dataset.boForm || "enquiry_form");
         const safeDest = typeof ANALYTICS.sanitizeDestination === "function" ? ANALYTICS.sanitizeDestination(meta.destination) : "unspecified";
         trackEvent("generate_lead", { lead_source: leadSource, destination: safeDest }, { cooldownMs: 3000, cooldownKey: `generate_lead|${leadSource}|${location.pathname}` });
-        toast("Thank you! Our experts will get back to you shortly.");
+        toast(leadSource === "booking_request_fallback"
+          ? "Request received (pending confirmation). Our team will confirm your preferred time by phone, email, or WhatsApp."
+          : "Thank you! Our experts will get back to you shortly.");
         return;
       } catch {
         // e-mail service down or not activated: don't lose the enquiry, offer WhatsApp with it filled in
@@ -781,9 +808,11 @@
         return;
       } finally {
         if (form) delete form.dataset.boSubmitting;
+        if (btn) { btn.disabled = false; if (btn.tagName === "BUTTON" && prevText) btn.textContent = prevText; }
       }
     }
     if (form) delete form.dataset.boSubmitting;
+    if (btn) { btn.disabled = false; if (btn.tagName === "BUTTON" && prevText) btn.textContent = prevText; }
     if (cfg.whatsappFallback !== false && C.whatsapp) {
       window.open(waLink(fields), "_blank", "noopener");
       toast("Opening WhatsApp so you can send your enquiry.");
@@ -854,11 +883,11 @@
         links: [["USA Study Guide", "/destinations/united-states"], ["Student Visa Assistance", "/services/student-visa-assistance"], ["Education Loans", "/services/education-loans"], ["Book a Consultation", "/book-consultation"]],
       },
       "/insights/uk-student-visa-application-guide-2026": {
-        note: "GOV.UK Graduate Route update (reviewed 28 Dec 2026): 2 years if applying on or before 31 December 2026; 18 months if applying on or after 1 January 2027 (PhDs remain 3 years).",
+        note: "GOV.UK Graduate Route update (reviewed 2 Jan 2027): 2 years if applying on or before 31 December 2026; 18 months if applying on or after 1 January 2027 (PhDs remain 3 years).",
         links: [["UK Study Guide", "/destinations/united-kingdom"], ["Student Visa Assistance", "/services/student-visa-assistance"], ["IELTS & Test Prep", "/services/test-preparation"], ["Book a Consultation", "/book-consultation"]],
       },
       "/insights/canada-post-graduation-work-permit-guide": {
-        note: "IRCC PGWP note (reviewed 28 Dec 2026): apply online within 180 days; degree graduates need CLB 7 (or NCLC 7), college/non-degree graduates need CLB 5 (or NCLC 5) plus eligible CIP field where applicable. Confirm on canada.ca.",
+        note: "IRCC PGWP note (reviewed 2 Jan 2027): apply online within 180 days; degree graduates need CLB 7 (or NCLC 7), college/non-degree graduates need CLB 5 (or NCLC 5) plus eligible CIP field where applicable. Confirm on canada.ca.",
         links: [["Canada Study Guide", "/destinations/canada"], ["Student Visa Assistance", "/services/student-visa-assistance"], ["IELTS & Test Prep", "/services/test-preparation"], ["Book a Consultation", "/book-consultation"]],
       },
       "/insights/tuition-free-universities-in-germany": {
@@ -874,7 +903,32 @@
         links: [["Education Loans Guide", "/services/education-loans"], ["Compare 12 Destinations", "/destinations"], ["Study Abroad Counselling", "/services/study-abroad-counselling"], ["Book a Consultation", "/book-consultation"]],
       },
     };
-    if (footer && BLOG_HUB[p] && !$('[data-bo="blog-hub"]')) {
+    const GUIDES_2027 = [
+      ["UK Graduate Route 2027", "/insights/uk-graduate-route-18-months-2027-guide", "GOV.UK Graduate Route 18-month rule effective 1 Jan 2027: who qualifies, 3-year PhD rule, £1,570/£1,203 Student visa funds & official links."],
+      ["APS India Checklist", "/insights/germany-aps-certificate-india-checklist", "APS India certificate checklist: ₹18,000 non-refundable fee, 12 required documents, copies-only rule, dMAT update & €11,904 blocked account."],
+      ["MBBS NMC Checklist", "/insights/mbbs-abroad-nmc-fmgl-rules-checklist", "Check NMC FMGL Regulations 2021 before MBBS abroad: 54-month course, 12-month same-institution internship, English medium, licensure & NExT/FMGE."],
+      ["Education Loans Guide", "/insights/education-loan-for-studying-abroad-india", "Plan overseas education loans from Hyderabad: collateral vs. non-collateral pathways, co-applicant docs, sanction timing & official fraud safety."],
+      ["MS in USA Cost Checklist", "/insights/ms-in-usa-cost-checklist-indian-students", "Calculate real MS in USA costs from India: Form I-20 breakdown, $350 SEVIS I-901, $185 MRV fee, living costs, insurance & funding timeline."],
+      ["2027 Intakes", "/insights/study-abroad-intakes-2027-fall-spring-deadlines", "Compare Fall, Spring & Summer 2027 study abroad intakes across USA, UK, Canada, Australia, Germany, Ireland, France & MBBS destinations."],
+    ];
+    const existingBlogHub = $('[data-bo="blog-hub"]');
+    const wantsBlogHub = p === "/insights" || Boolean(BLOG_HUB[p]);
+    if (existingBlogHub && !wantsBlogHub) {
+      existingBlogHub.remove();
+    } else if (footer && existingBlogHub && !footer.previousElementSibling?.matches('[data-bo="blog-hub"]')) {
+      footer.before(existingBlogHub);
+    } else if (footer && p === "/insights" && !existingBlogHub) {
+      footer.before(el("section", { class: "bo-section bo-article-ext", "data-bo": "blog-hub", "aria-labelledby": "bo-new2027-h" },
+        el("div", { class: "bo-wrap" },
+          el("p", { class: "bo-label" }, "Updated 2 January 2027"),
+          el("h2", { id: "bo-new2027-h", class: "bo-h2" }, "2027 Essential ", el("span", { class: "bo-mark" }, "Guides.")),
+          el("p", { class: "bo-lead" }, "Official-source checklists covering breaking 2027 visa rules, APS India verification, NMC FMGL rules, education loans, USA costs, and intake deadlines."),
+          el("div", { class: "bo-article-ext__grid" },
+            GUIDES_2027.map(([title, href, desc]) =>
+              el("a", { class: "bo-article-ext__card", href, style: "text-decoration:none;display:block" },
+                el("h3", { style: "margin-bottom:8px" }, title),
+                el("p", {}, desc)))))));
+    } else if (footer && BLOG_HUB[p] && !existingBlogHub) {
       const cfg = BLOG_HUB[p];
       footer.before(el("section", { class: "bo-section", "data-bo": "blog-hub", style: "padding:48px 0;background:var(--bo-soft)" },
         el("div", { class: "bo-wrap" },
@@ -902,6 +956,22 @@
     }
     if (C.whatsapp && !$(".bo-wa")) {
       document.body.append(el("a", { class: "bo-wa", href: C.whatsapp, target: "_blank", rel: "noopener noreferrer", "aria-label": "Chat with us on WhatsApp", html: ICONS.whatsapp }));
+    }
+    // Accessibility & SEO polish: label hidden-text logo links, give href-less Menu triggers button role, fix hero heading order
+    for (const a of $$('a:has(> [data-framer-name="Logo"])')) {
+      if (!a.getAttribute("aria-label")) a.setAttribute("aria-label", "Bold Overseas — Home");
+    }
+    for (const a of $$('nav[data-framer-name] a:not([href])')) {
+      if (a.getAttribute("role") !== "button") {
+        a.setAttribute("role", "button");
+        a.setAttribute("tabindex", "0");
+        if (!a.getAttribute("aria-label")) a.setAttribute("aria-label", "Open navigation menu");
+      }
+    }
+    const heroQ = $(".framer-1qkk6kn h4");
+    if (heroQ && heroQ.getAttribute("aria-level") !== "2") {
+      heroQ.setAttribute("role", "heading");
+      heroQ.setAttribute("aria-level", "2");
     }
   }
 
@@ -941,4 +1011,76 @@
   window.addEventListener("popstate", schedule);
   schedule();
   calendlyPopup();
+
+  // WebMCP: register read-only public tools for in-browser AI agents when supported.
+  function registerWebMcpTools() {
+    if (typeof navigator === "undefined" || !navigator.modelContext || typeof navigator.modelContext.registerTool !== "function") return;
+    const BASE = "https://www.boldoverseas.com";
+    const jsonResult = (obj) => ({ content: [{ type: "text", text: JSON.stringify(obj, null, 2) }] });
+    const tools = [
+      {
+        name: "list_study_destinations",
+        description: "List the 12 study abroad destinations covered by Bold Overseas with canonical guide URLs.",
+        inputSchema: { type: "object", properties: {} },
+        execute: async () => jsonResult((DATA.destinations || []).map((d) => ({ name: d.name, slug: d.slug, url: `${BASE}/destinations/${d.slug}`, overview: d.overview || "" }))),
+      },
+      {
+        name: "list_services",
+        description: "List Bold Overseas' 5 core overseas education services with canonical URLs.",
+        inputSchema: { type: "object", properties: {} },
+        execute: async () => jsonResult([
+          { name: "Study Abroad Counselling", url: `${BASE}/services/study-abroad-counselling` },
+          { name: "University Admissions", url: `${BASE}/services/university-admissions` },
+          { name: "Education Loans", url: `${BASE}/services/education-loans` },
+          { name: "Student Visa Assistance", url: `${BASE}/services/student-visa-assistance` },
+          { name: "Test Preparation", url: `${BASE}/services/test-preparation` },
+        ]),
+      },
+      {
+        name: "search_study_guides",
+        description: "Search Bold Overseas' 12 published 2027 study abroad, visa, scholarship, loan, and test-prep guides.",
+        inputSchema: { type: "object", properties: { query: { type: "string", description: "Optional keyword such as UK, Germany, APS, MBBS, USA, Canada, IELTS, loan, scholarship, or intake." } } },
+        execute: async (args) => {
+          const all = [
+            { title: "UK Graduate Route 2027", url: `${BASE}/insights/uk-graduate-route-18-months-2027-guide`, summary: "18-month Graduate Route rule effective 1 Jan 2027, 3-year PhD rule, £1,570/£1,203 maintenance funds." },
+            { title: "APS India Checklist", url: `${BASE}/insights/germany-aps-certificate-india-checklist`, summary: "APS India certificate checklist: ₹18,000 fee, 12 required documents, copies-only rule, €11,904 blocked account." },
+            { title: "MBBS NMC Checklist", url: `${BASE}/insights/mbbs-abroad-nmc-fmgl-rules-checklist`, summary: "NMC FMGL 2021 rules: 54-month course, 12-month same-institution internship, English medium, licensure, FMGE/NExT." },
+            { title: "Education Loans Guide", url: `${BASE}/insights/education-loan-for-studying-abroad-india`, summary: "Collateral vs. non-collateral loans, co-applicant docs, sanction timing, and official fraud safety." },
+            { title: "MS in USA Cost Checklist", url: `${BASE}/insights/ms-in-usa-cost-checklist-indian-students`, summary: "Form I-20 breakdown, $350 SEVIS I-901, $185 MRV fee, living costs, and insurance." },
+            { title: "2027 Intakes", url: `${BASE}/insights/study-abroad-intakes-2027-fall-spring-deadlines`, summary: "Fall, Spring, and Summer 2027 intakes across all 12 study destinations." },
+            { title: "UK Student Visa Guide (2027 Update)", url: `${BASE}/insights/uk-student-visa-application-guide-2026`, summary: "GOV.UK Student visa funds, 28-day rule, CAS, and Graduate Route." },
+            { title: "Studying in the USA Guide (2027)", url: `${BASE}/insights/complete-guide-to-studying-in-the-usa-2026`, summary: "F-1 visa, Form I-20, intakes, and OPT basics." },
+            { title: "Canada PGWP Guide", url: `${BASE}/insights/canada-post-graduation-work-permit-guide`, summary: "IRCC PGWP 180-day window and CLB 7/5 language rules." },
+            { title: "Tuition-Free Universities in Germany", url: `${BASE}/insights/tuition-free-universities-in-germany`, summary: "Public universities, APS India, and €11,904 blocked account." },
+            { title: "IELTS Preparation Tips for Band 8+", url: `${BASE}/insights/ielts-preparation-tips-band-8`, summary: "Band 8+ preparation guide across all four modules." },
+            { title: "Top Scholarships for Indian Students (2027)", url: `${BASE}/insights/top-scholarships-for-indian-students-2026`, summary: "Chevening, Fulbright-Nehru, DAAD, Erasmus Mundus, Commonwealth." },
+          ];
+          const q = String((args && args.query) || "").trim().toLowerCase();
+          return jsonResult(q ? all.filter((g) => (g.title + " " + g.summary + " " + g.url).toLowerCase().includes(q)) : all);
+        },
+      },
+      {
+        name: "get_contact_and_consultation_info",
+        description: "Return Bold Overseas' verified Hyderabad office address, phone, WhatsApp, email, and consultation booking URL.",
+        inputSchema: { type: "object", properties: {} },
+        execute: async () => jsonResult({
+          name: "Bold Overseas",
+          address: (C.addressLines || []).join(", "),
+          phone: C.phone || "+91 91000 57755",
+          whatsapp: C.whatsapp || "https://wa.me/919100057755",
+          email: C.email || "sheshiprem@boldoverseas.com",
+          bookingUrl: `${BASE}/book-consultation`,
+          contactUrl: `${BASE}/contact`,
+        }),
+      },
+    ];
+    for (const tool of tools) {
+      try {
+        navigator.modelContext.registerTool(tool);
+      } catch {
+        // Ignore duplicate registration or browser draft API differences
+      }
+    }
+  }
+  registerWebMcpTools();
 })();
