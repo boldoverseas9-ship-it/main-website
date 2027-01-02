@@ -262,7 +262,9 @@
           el("div", { class: "bo-book__actions" },
             el("a", { class: "bo-btn bo-btn--dark", href: C.phoneHref }, "Call us"),
             C.whatsapp ? el("a", { class: "bo-btn bo-btn--wa", href: C.whatsapp, target: "_blank", rel: "noopener" }, "WhatsApp us") : null)),
-        el("div", { class: "bo-book__form bo-reveal" }, el("h3", {}, b.formTitle || "Schedule your consultation"), bookingWidget())))];
+        el("div", { class: "bo-book__form bo-reveal" },
+          el("h3", {}, b.formTitle || "Schedule your consultation"),
+          (SITE.calendly && SITE.calendly.url) ? calendlyEmbed(SITE.calendly.url) : bookingWidget())))];
   }
 
   // ------------------------------------------------------------ booking form (our own UI; books on Calendly through /api/booking.php)
@@ -410,16 +412,37 @@
     return form;
   }
 
+  function calendlyEmbed(rawUrl, compact = false) {
+    const clean = (rawUrl || "https://calendly.com/boldoverseas9/30min").split("?")[0];
+    const host = encodeURIComponent(location.hostname || "www.boldoverseas.com");
+    const src = `${clean}?embed_domain=${host}&embed_type=Inline&hide_gdpr_banner=1&primary_color=0b3b7a`;
+    return el("div", { class: "bo-cal__embed" },
+      el("iframe", {
+        class: "bo-cal__frame" + (compact ? " bo-cal__frame--compact" : ""),
+        src,
+        style: "display:block;width:100%;min-width:100%;border:0;",
+        title: "Book a free 30-minute consultation with Bold Overseas",
+        loading: "eager",
+        referrerpolicy: "strict-origin-when-cross-origin",
+        allow: "clipboard-write",
+      }),
+      el("p", { class: "bo-small", style: "text-align:center;margin:10px 0 0" },
+        "Calendar not loading? ",
+        el("a", { href: clean, target: "_blank", rel: "noopener", style: "color:var(--bo-navy);font-weight:700" }, "Open Calendly directly →")));
+  }
+
   function calendlySection() {
     const c = P.contact || {};
+    const calUrl = SITE.calendly && SITE.calendly.url;
     return el("section", { id: "schedule", class: "bo-section bo-cal", "data-bo": "schedule" },
       el("div", { class: "bo-wrap bo-cal__grid" },
         el("div", { class: "bo-reveal" },
           el("p", { class: "bo-label" }, c.scheduleLabel || "Book a consultation"),
           heading(c.scheduleTitle || "Connect with", c.scheduleHighlight || "our experts."),
           el("p", { class: "bo-lead" }, c.scheduleText),
-          el("ul", { class: "bo-cal__points" }, (c.schedulePoints || ["Free 30-minute one-on-one call", "Country, course and university shortlist", "Visa and funding questions answered"]).map((t) => el("li", {}, t)))),
-        el("div", { class: "bo-bk-card bo-reveal" }, el("h3", {}, "Schedule your consultation"), bookingWidget())));
+          el("ul", { class: "bo-cal__points" }, (c.schedulePoints || ["Free 30-minute one-on-one Google Meet call", "Country, course and university shortlist", "Visa and funding questions answered"]).map((t) => el("li", {}, t)))),
+        el("div", { class: "bo-cal__card bo-reveal" },
+          calUrl ? calendlyEmbed(calUrl) : el("div", { class: "bo-bk-card" }, el("h3", {}, "Schedule your consultation"), bookingWidget()))));
   }
   function calendlyPopup() {
     const cfg = SITE.calendly || {};
@@ -433,7 +456,7 @@
           el("h2", { id: "bo-calpop-title" }, cfg.popupTitle || "Book a Consultation"),
           el("p", {}, cfg.popupText || "Connect with our experts to plan your global future."),
           el("button", { class: "bo-calpop__close", type: "button", "aria-label": "Close", onclick: () => dlg.close() }, "×")),
-        el("div", { class: "bo-calpop__body" }, bookingWidget({ compact: true })),
+        el("div", { class: "bo-calpop__body" }, cfg.url ? calendlyEmbed(cfg.url, true) : bookingWidget({ compact: true })),
         el("p", { class: "bo-calpop__foot" }, "Prefer to talk now? ",
           el("a", { href: C.phoneHref }, C.phone),
           C.whatsapp ? [" · ", el("a", { href: C.whatsapp, target: "_blank", rel: "noopener" }, "WhatsApp us")] : null));
@@ -634,11 +657,14 @@
         r.cta ? el("div", { class: "bo-roadmap__cta" }, el("a", { class: "bo-btn", href: r.cta.href }, r.cta.text)) : null));
 
     // geometry: a winding line through every step's node; drawn and flown along as you scroll
-    let len = 0, nodeAt = [];
+    let len = 0, nodeAt = [], lastW = 0, lastH = 0, roTimer = 0;
     const reduce = matchMedia("(prefers-reduced-motion: reduce)");
     function layout() {
+      if (!section.isConnected) return;
       const box = path.getBoundingClientRect();
-      if (!box.width) return;
+      if (!box.width || !box.height) return;
+      if (len && Math.abs(box.width - lastW) < 2 && Math.abs(box.height - lastH) < 2) { update(); return; }
+      lastW = box.width; lastH = box.height;
       svg.setAttribute("viewBox", `0 0 ${box.width} ${box.height}`);
       svg.setAttribute("width", box.width); svg.setAttribute("height", box.height);
       const pts = steps.map((li) => {
@@ -656,8 +682,17 @@
       track.setAttribute("d", d); line.setAttribute("d", d);
       len = line.getTotalLength();
       line.style.strokeDasharray = `${len}`;
-      // distance along the line where each node sits
-      nodeAt = pts.map((p) => { let best = 0, bd = Infinity; for (let t = 0; t <= len; t += 8) { const q = line.getPointAtLength(t); const dd = Math.abs(q.y - p.y) + Math.abs(q.x - p.x); if (dd < bd) { bd = dd; best = t; } } return best; });
+      // Binary search along monotonic-y curve (16 calls/step instead of thousands of linear getPointAtLength scans)
+      let prev = 0;
+      nodeAt = pts.map((p) => {
+        let lo = prev, hi = len;
+        for (let k = 0; k < 18; k++) {
+          const mid = (lo + hi) * 0.5;
+          if (line.getPointAtLength(mid).y < p.y) lo = mid; else hi = mid;
+        }
+        prev = (lo + hi) * 0.5;
+        return prev;
+      });
       update();
     }
     function update() {
@@ -675,11 +710,11 @@
     }
     let raf = 0;
     const onScroll = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; if (!section.isConnected) return cleanup(); update(); }); };
-    const ro = "ResizeObserver" in window ? new ResizeObserver(() => requestAnimationFrame(layout)) : null;
-    function cleanup() { removeEventListener("scroll", onScroll); ro && ro.disconnect(); }
+    const onResize = () => { clearTimeout(roTimer); roTimer = setTimeout(() => requestAnimationFrame(layout), 120); };
+    const ro = "ResizeObserver" in window ? new ResizeObserver(onResize) : null;
+    function cleanup() { clearTimeout(roTimer); removeEventListener("scroll", onScroll); ro ? ro.disconnect() : removeEventListener("resize", onResize); }
     addEventListener("scroll", onScroll, { passive: true });
-    ro ? ro.observe(path) : addEventListener("resize", layout);
-    setTimeout(layout, 60);
+    ro ? ro.observe(path) : addEventListener("resize", onResize);
     requestAnimationFrame(layout);
     // cards slide in from their side as they enter
     const cio = "IntersectionObserver" in window ? new IntersectionObserver((ents) => { for (const e of ents) if (e.isIntersecting) { e.target.classList.add("is-in"); cio.unobserve(e.target); } }, { rootMargin: "0px 0px -12% 0px" }) : null;
@@ -1030,19 +1065,33 @@
     }
   }
 
-  let queued = false;
+  let queued = false, lastFitW = 0, lastFitCount = 0;
   // next frame, or after 120 ms if the tab is in the background (frames are paused there)
   const schedule = () => {
     if (queued) return;
     queued = true;
     let done = false;
-    const run = () => { if (done) return; done = true; queued = false; ensure(); fitHighlights(); };
+    const run = () => {
+      if (done) return;
+      done = true; queued = false;
+      ensure();
+      const vw = document.documentElement.clientWidth;
+      const hs = $$('[data-framer-name="Highlight Word — Component"] > :is(h1, h2, h3, h4)');
+      if (vw !== lastFitW || hs.length !== lastFitCount) {
+        lastFitW = vw; lastFitCount = hs.length;
+        fitHighlights();
+      }
+    };
     requestAnimationFrame(run);
     setTimeout(run, 120);
   };
+  const isOwnMutation = (recs) => recs.every((r) => {
+    const t = r.target && r.target.nodeType === 1 ? r.target : r.target && r.target.parentElement;
+    return !!t && !!t.closest('[data-bo], .bo-cc, .bo-cc-dlg, .bo-wa, .bo-toast');
+  });
   window.addEventListener("resize", schedule);
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(schedule);
-  new MutationObserver(schedule).observe(document.documentElement, { childList: true, subtree: true });
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { lastFitW = 0; schedule(); });
+  new MutationObserver((recs) => { if (!isOwnMutation(recs)) schedule(); }).observe(document.documentElement, { childList: true, subtree: true });
   window.addEventListener("load", schedule);
   window.addEventListener("popstate", schedule);
   schedule();

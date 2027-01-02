@@ -1,6 +1,6 @@
 <?php
 // Bold Overseas contact & enquiry endpoint (replaces offline formsubmit.co).
-// Sends directly to sheshiprem@boldoverseas.com via Hostinger PHP mail() — zero subscription, zero external DNS dependency.
+// Sends directly to boldoverseas9@gmail.com and sheshiprem@boldoverseas.com via Hostinger PHP mail().
 declare(strict_types=1);
 
 header('Content-Type: application/json; charset=utf-8');
@@ -126,7 +126,7 @@ if (!$hasContent || count($lines) === 0) {
     out(422, ['ok' => false, 'error' => 'empty_enquiry']);
 }
 
-$to = 'sheshiprem@boldoverseas.com';
+$recipients = ['boldoverseas9@gmail.com', 'sheshiprem@boldoverseas.com'];
 $subject = '=?UTF-8?B?' . base64_encode($subjectRaw) . '?=';
 $body = "New enquiry from boldoverseas.com:\n\n" . implode("\n", $lines) . "\n\nSubmitted: " . gmdate('Y-m-d H:i:s') . " UTC\n";
 $headers = [
@@ -139,10 +139,22 @@ if ($replyTo !== '' && !preg_match('/[\r\n]/', $replyTo)) {
     $headers[] = 'Reply-To: ' . $replyTo;
 }
 
-$sent = @mail($to, $subject, $body, implode("\r\n", $headers));
-if ($sent) {
+$headerStr = implode("\r\n", $headers);
+// Send separately with aligned envelope sender (Return-Path) so SPF + DMARC pass once GoDaddy SPF includes _spf.mail.hostinger.com
+$anySent = false;
+foreach ($recipients as $to) {
+    $sent = @mail($to, $subject, $body, $headerStr, '-fno-reply@boldoverseas.com');
+    if (!$sent) {
+        $sent = @mail($to, $subject, $body, $headerStr);
+    }
+    if ($sent) {
+        $anySent = true;
+    } else {
+        error_log('Bold Overseas contact.php mail() returned false for ' . $to);
+    }
+}
+if ($anySent) {
     out(200, ['ok' => true, 'success' => true]);
 }
 
-error_log('Bold Overseas contact.php mail() returned false');
 out(503, ['ok' => false, 'error' => 'mail_unavailable']);

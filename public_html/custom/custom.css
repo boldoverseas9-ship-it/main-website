@@ -494,7 +494,10 @@ footer[data-framer-name="Footer"] > :not([data-bo]) { display: none !important; 
 .bo-cal__points li { position: relative; padding-left: 30px; font: 600 15px/1.4 var(--bo-font); }
 .bo-cal__points li::before { content: ""; position: absolute; left: 0; top: .1em; width: 18px; height: 18px; border-radius: 50%; background: var(--bo-accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8.5l2.5 2.5L12 5.5' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 12px no-repeat; }
 .bo-cal__card { overflow: hidden; background: #fff; border-radius: 24px; box-shadow: 0 0 0 1px var(--bo-line), 0 30px 70px -42px rgba(11, 59, 122, .5); }
-.bo-cal__frame { display: block; width: 100%; height: 700px; border: 0; }
+.bo-cal__embed { width: 100%; min-width: 0; }
+.bo-cal__frame { display: block !important; width: 100% !important; min-width: 100% !important; height: 700px; border: 0; }
+.bo-cal__frame--compact { height: min(580px, calc(100dvh - 240px)); }
+.bo-cal__card .bo-small, .bo-book__form .bo-small { padding: 0 12px 16px; }
 
 /* ---------- 7-second Calendly pop-up ---------- */
 .bo-calpop { width: min(560px, calc(100vw - 24px)); max-width: none; max-height: calc(100dvh - 24px); padding: 0; border: 0; border-radius: 24px; overflow: hidden; font-family: var(--bo-font); box-shadow: 0 40px 100px -30px rgba(0, 0, 0, .6); }
@@ -1040,8 +1043,8 @@ body:has(.bo-cc) .bo-foot__bottom { padding-bottom: 108px; }
   .bo-wa, .bo-cc__btn, .bo-cc-switch__track, .bo-cc-switch__track::before, .bo-cc__link, .bo-cc__manage, .bo-cc-dlg__close { transition: none; }
 }
 
-/* ---------- Phase 2/4 hardening: hide third-party Trustpilot wordmark & keep hero display text styling when semantic tag is <p> ---------- */
-.framer-zjqf82, .framer-own9qn { display: none !important; }
+/* ---------- Phase 2/4 hardening: hide third-party Trustpilot wordmark, skip Framer 5-bar black intro curtain so hero renders immediately, & keep hero display text styling ---------- */
+.framer-zjqf82, .framer-own9qn, .framer-rl1xqv-container { display: none !important; }
 .bo-hero-h1 { position: absolute; top: 96px; left: 80px; z-index: 5; margin: 0; display: inline-flex; align-items: center; font-family: "Figtree", "Figtree Placeholder", sans-serif; font-size: clamp(11px, 0.95vw, 13px); font-weight: 800; letter-spacing: 0.1em; line-height: 1.2; text-transform: uppercase; color: rgba(255, 255, 255, 0.96); background: rgba(11, 59, 122, 0.72); border: 1px solid rgba(255, 255, 255, 0.34); border-radius: 200px; padding: 7px 14px 6px; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); pointer-events: none; }
 .framer-ox3Nw .framer-styles-preset-s2he2p.rich-text-wrapper p.bo-hero-plan { --framer-font-family:"Figtree", "Figtree Placeholder", sans-serif; --framer-font-family-bold:"Figtree", "Figtree Placeholder", sans-serif; --framer-font-family-bold-italic:"Figtree", "Figtree Placeholder", sans-serif; --framer-font-family-italic:"Figtree", "Figtree Placeholder", sans-serif; --framer-font-open-type-features:normal; --framer-font-size:200px; --framer-font-style:normal; --framer-font-style-bold:normal; --framer-font-style-bold-italic:italic; --framer-font-style-italic:italic; --framer-font-variation-axes:normal; --framer-font-weight:900; --framer-font-weight-bold:900; --framer-font-weight-bold-italic:900; --framer-font-weight-italic:900; --framer-letter-spacing:-.04em; --framer-line-height:80%; --framer-paragraph-spacing:0px; --framer-text-alignment:start; --framer-text-color:var(--token-2a1d55d6-b571-4f9b-b22d-9fd4ee4e4641, #fff); --framer-text-decoration:none; --framer-text-transform:uppercase; --framer-text-wrap:balance; }
 @media (max-width:1599px) and (min-width:1200px) { .framer-ox3Nw .framer-styles-preset-s2he2p.rich-text-wrapper p.bo-hero-plan { --framer-font-size:160px; } }
