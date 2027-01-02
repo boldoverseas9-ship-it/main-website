@@ -153,6 +153,10 @@ if ($authed) {
     $boot = [
         'csrf' => $csrf,
         'leads' => bo_crm_list_leads([]),
+        'bookings' => bo_booking_list(),
+        'bookingStatuses' => BO_BOOKING_STATUSES,
+        'bookingConfig' => $cfg['booking'],
+        'recentActivity' => bo_crm_recent_activity(18),
         'statuses' => BO_CRM_STATUSES,
         'priorities' => BO_CRM_PRIORITIES,
         'docs' => BO_CRM_DOCS,
@@ -172,7 +176,7 @@ if ($authed) {
 <meta name="robots" content="noindex,nofollow,noarchive">
 <title>Bold Overseas — CRM</title>
 <link rel="icon" type="image/png" href="/favicon.png" sizes="128x128">
-<link rel="stylesheet" href="/admin/assets/crm.css?v=3">
+<link rel="stylesheet" href="/admin/assets/crm.css?v=5">
 </head>
 <body>
 <?php if (!$configured): ?>
@@ -227,7 +231,7 @@ if ($authed) {
   <input type="hidden" name="action" value="logout">
 </form>
 <script id="bo-boot" type="application/json"><?= $bootJson ?></script>
-<script type="module" src="/admin/assets/crm.js?v=3"></script>
+<script type="module" src="/admin/assets/crm.js?v=5"></script>
 <?php endif; ?>
 </body>
 </html>

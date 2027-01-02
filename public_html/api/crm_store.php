@@ -53,12 +53,25 @@ function bo_crm_config(): array
         'telegram_chat_id' => '',
         'notify_emails' => ['boldoverseas9@gmail.com', 'sheshiprem@boldoverseas.com'],
         'team' => ['Founder'],
+        'booking' => [
+            'enabled' => true,
+            'days_ahead' => 14,
+            'slot_minutes' => 30,
+            'start_hour' => 10,
+            'end_hour' => 19,
+            'weekdays' => [1, 2, 3, 4, 5, 6], // Mon–Sat (ISO 1..7)
+            'blocked_dates' => [],
+            'meeting_label' => 'Google Meet / Phone Call',
+            'meeting_link' => '',
+        ],
     ];
     $cfgFile = bo_private_dir() . '/crm-config.php';
     if (is_file($cfgFile) && is_readable($cfgFile)) {
         $loaded = require $cfgFile;
         if (is_array($loaded)) {
+            $mergedBooking = array_merge($defaults['booking'], is_array($loaded['booking'] ?? null) ? $loaded['booking'] : []);
             $cached = array_merge($defaults, $loaded);
+            $cached['booking'] = $mergedBooking;
             if (!is_array($cached['team']) || count($cached['team']) === 0) {
                 $cached['team'] = ['Founder'];
             }
@@ -100,7 +113,8 @@ function bo_crm_pdo(): ?PDO
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
         ]);
         $pdo->exec('PRAGMA journal_mode = WAL;');
-        $pdo->exec('PRAGMA busy_timeout = 3000;');
+        $pdo->exec('PRAGMA synchronous = NORMAL;');
+        $pdo->exec('PRAGMA busy_timeout = 5000;');
         $pdo->exec('PRAGMA foreign_keys = ON;');
         $pdo->exec('CREATE TABLE IF NOT EXISTS leads (
             id TEXT PRIMARY KEY,
@@ -152,6 +166,23 @@ function bo_crm_pdo(): ?PDO
         $pdo->exec('CREATE INDEX IF NOT EXISTS idx_leads_created ON leads(created_at DESC)');
         $pdo->exec('CREATE INDEX IF NOT EXISTS idx_leads_status ON leads(status)');
         $pdo->exec('CREATE INDEX IF NOT EXISTS idx_act_lead ON lead_activities(lead_id, id DESC)');
+        $pdo->exec('CREATE TABLE IF NOT EXISTS bookings (
+            id TEXT PRIMARY KEY,
+            lead_id TEXT NOT NULL DEFAULT "",
+            start_utc TEXT NOT NULL UNIQUE,
+            local_date TEXT NOT NULL,
+            local_time TEXT NOT NULL,
+            duration_min INTEGER NOT NULL DEFAULT 30,
+            timezone TEXT NOT NULL DEFAULT "Asia/Kolkata",
+            name TEXT NOT NULL DEFAULT "",
+            email TEXT NOT NULL DEFAULT "",
+            phone TEXT NOT NULL DEFAULT "",
+            destination TEXT NOT NULL DEFAULT "",
+            message TEXT NOT NULL DEFAULT "",
+            status TEXT NOT NULL DEFAULT "confirmed",
+            created_at TEXT NOT NULL
+        )');
+        $pdo->exec('CREATE INDEX IF NOT EXISTS idx_book_start ON bookings(start_utc ASC)');
         @chmod($dbPath, 0600);
         return $pdo;
     } catch (Throwable $e) {
@@ -703,4 +734,343 @@ function bo_crm_send_telegram(array $lead, array $cfg): bool
         return false;
     }
     return true;
+}
+
+function bo_crm_send_mail(string $subjectRaw, string $body, array $cfg, string $replyTo = ''): bool
+{
+    $recipients = array_values(array_filter(array_map('trim', (array) ($cfg['notify_emails'] ?? ['boldoverseas9@gmail.com', 'sheshiprem@boldoverseas.com']))));
+    if (!$recipients) $recipients = ['boldoverseas9@gmail.com', 'sheshiprem@boldoverseas.com'];
+    $subject = '=?UTF-8?B?' . base64_encode(bo_crm_str($subjectRaw, 160)) . '?=';
+    $headers = [
+        'MIME-Version: 1.0',
+        'Content-Type: text/plain; charset=UTF-8',
+        'From: Bold Overseas Website <no-reply@boldoverseas.com>',
+        'X-Mailer: BoldOverseasPHP',
+    ];
+    if ($replyTo !== '' && filter_var($replyTo, FILTER_VALIDATE_EMAIL) && !preg_match('/[\r\n]/', $replyTo)) {
+        $headers[] = 'Reply-To: ' . $replyTo;
+    }
+    $headerStr = implode("\r\n", $headers);
+    $anySent = false;
+    foreach ($recipients as $to) {
+        $sent = @mail($to, $subject, $body, $headerStr, '-fno-reply@boldoverseas.com');
+        if (!$sent) $sent = @mail($to, $subject, $body, $headerStr);
+        if ($sent) $anySent = true;
+        else error_log('Bold Overseas mail() returned false for ' . $to);
+    }
+    return $anySent;
+}
+
+function bo_crm_send_telegram_text(string $text, array $cfg): bool
+{
+    $token = trim((string) ($cfg['telegram_bot_token'] ?? ''));
+    $chatId = trim((string) ($cfg['telegram_chat_id'] ?? ''));
+    if ($token === '' || $chatId === '' || !function_exists('curl_init')) return false;
+    $ch = curl_init('https://api.telegram.org/bot' . $token . '/sendMessage');
+    curl_setopt_array($ch, [
+        CURLOPT_POST => true,
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_CONNECTTIMEOUT => 3,
+        CURLOPT_TIMEOUT => 5,
+        CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
+        CURLOPT_POSTFIELDS => json_encode([
+            'chat_id' => $chatId,
+            'text' => mb_substr($text, 0, 3500),
+            'disable_web_page_preview' => true,
+        ]),
+    ]);
+    $resp = curl_exec($ch);
+    $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+    return $resp !== false && $code >= 200 && $code < 300;
+}
+
+// ---------- Self-Hosted Unlimited Booking Engine ----------
+const BO_BOOKING_STATUSES = [
+    'confirmed' => 'Confirmed',
+    'completed' => 'Completed',
+    'no_show' => 'No Show',
+    'cancelled' => 'Cancelled',
+];
+
+function bo_bookings_json_path(): string
+{
+    return bo_private_dir() . '/bookings.json';
+}
+
+function bo_booking_list(): array
+{
+    $pdo = bo_crm_pdo();
+    if ($pdo) {
+        return $pdo->query('SELECT * FROM bookings ORDER BY start_utc DESC LIMIT 500')->fetchAll() ?: [];
+    }
+    $f = bo_bookings_json_path();
+    if (!is_file($f)) return [];
+    $raw = (string) @file_get_contents($f);
+    $list = json_decode($raw, true);
+    if (!is_array($list)) return [];
+    usort($list, static fn(array $a, array $b): int => strcmp((string) ($b['start_utc'] ?? ''), (string) ($a['start_utc'] ?? '')));
+    return $list;
+}
+
+function bo_booking_open_slots(array $cfg): array
+{
+    $bcfg = array_merge([
+        'days_ahead' => 14, 'slot_minutes' => 30, 'start_hour' => 10, 'end_hour' => 19,
+        'weekdays' => [1, 2, 3, 4, 5, 6], 'blocked_dates' => [],
+    ], is_array($cfg['booking'] ?? null) ? $cfg['booking'] : []);
+
+    $slotMin = max(15, min(90, (int) $bcfg['slot_minutes']));
+    $daysAhead = max(3, min(30, (int) $bcfg['days_ahead']));
+    $startHour = max(6, min(20, (int) $bcfg['start_hour']));
+    $endHour = max($startHour + 1, min(22, (int) $bcfg['end_hour']));
+    $weekdays = array_map('intval', (array) $bcfg['weekdays']);
+    $blocked = array_fill_keys(array_map('trim', (array) $bcfg['blocked_dates']), true);
+
+    $taken = [];
+    foreach (bo_booking_list() as $row) {
+        if (($row['status'] ?? 'confirmed') !== 'cancelled') {
+            $taken[(string) ($row['start_utc'] ?? '')] = true;
+        }
+    }
+
+    $ist = new DateTimeZone('Asia/Kolkata');
+    $utc = new DateTimeZone('UTC');
+    $minTs = time() + 1800; // minimum 30 min notice
+    $nowIst = new DateTimeImmutable('now', $ist);
+    $slots = [];
+
+    for ($d = 0; $d < $daysAhead; $d++) {
+        $day = $nowIst->modify("+{$d} days");
+        $ymd = $day->format('Y-m-d');
+        $dow = (int) $day->format('N');
+        if (!in_array($dow, $weekdays, true) || isset($blocked[$ymd])) continue;
+        $cursor = new DateTimeImmutable(sprintf('%s %02d:00:00', $ymd, $startHour), $ist);
+        $limit = new DateTimeImmutable(sprintf('%s %02d:00:00', $ymd, $endHour), $ist);
+        while ($cursor->getTimestamp() + $slotMin * 60 <= $limit->getTimestamp()) {
+            if ($cursor->getTimestamp() >= $minTs) {
+                $isoUtc = $cursor->setTimezone($utc)->format('Y-m-d\TH:i:s\Z');
+                if (!isset($taken[$isoUtc])) $slots[] = $isoUtc;
+            }
+            $cursor = $cursor->modify("+{$slotMin} minutes");
+        }
+    }
+    return ['duration' => $slotMin, 'slots' => $slots];
+}
+
+function bo_booking_gcal_url(array $b, array $cfg): string
+{
+    $ts = strtotime((string) ($b['start_utc'] ?? ''));
+    if (!$ts) return '';
+    $dur = max(15, (int) ($b['duration_min'] ?? 30));
+    $dates = gmdate('Ymd\THis\Z', $ts) . '/' . gmdate('Ymd\THis\Z', $ts + $dur * 60);
+    $title = 'Bold Overseas Free Study Abroad Consultation — ' . ($b['name'] ?? 'Student');
+    $details = 'Student: ' . ($b['name'] ?? '') . "\nPhone: " . ($b['phone'] ?? '')
+        . "\nEmail: " . ($b['email'] ?? '') . "\nCountry: " . ($b['destination'] ?? '')
+        . (($b['message'] ?? '') !== '' ? "\nNotes: " . $b['message'] : '')
+        . (!empty($cfg['booking']['meeting_link']) ? "\nMeeting: " . $cfg['booking']['meeting_link'] : '');
+    $loc = (string) (($cfg['booking']['meeting_link'] ?? '') ?: ($cfg['booking']['meeting_label'] ?? 'Google Meet / Phone Call'));
+    return 'https://calendar.google.com/calendar/render?' . http_build_query([
+        'action' => 'TEMPLATE', 'text' => $title, 'dates' => $dates, 'details' => $details, 'location' => $loc,
+    ]);
+}
+
+function bo_booking_ics(array $b, array $cfg): string
+{
+    $ts = strtotime((string) ($b['start_utc'] ?? ''));
+    if (!$ts) return '';
+    $dur = max(15, (int) ($b['duration_min'] ?? 30));
+    $esc = static fn(string $s): string => str_replace(["\\", "\r", "\n", ";", ","], ["\\\\", "", "\\n", "\\;", "\\,"], $s);
+    $summary = 'Bold Overseas Consultation (' . ($b['name'] ?? 'Student') . ')';
+    $desc = 'Country: ' . ($b['destination'] ?? '-') . "\nPhone: " . ($b['phone'] ?? '-') . (!empty($cfg['booking']['meeting_link']) ? "\nLink: " . $cfg['booking']['meeting_link'] : '');
+    $loc = (string) (($cfg['booking']['meeting_link'] ?? '') ?: ($cfg['booking']['meeting_label'] ?? 'Online / Phone'));
+    return implode("\r\n", [
+        'BEGIN:VCALENDAR',
+        'VERSION:2.0',
+        'PRODID:-//Bold Overseas//CRM//EN',
+        'BEGIN:VEVENT',
+        'UID:' . ($b['id'] ?? uniqid('bk-')) . '@boldoverseas.com',
+        'DTSTAMP:' . gmdate('Ymd\THis\Z'),
+        'DTSTART:' . gmdate('Ymd\THis\Z', $ts),
+        'DTEND:' . gmdate('Ymd\THis\Z', $ts + $dur * 60),
+        'SUMMARY:' . $esc($summary),
+        'DESCRIPTION:' . $esc($desc),
+        'LOCATION:' . $esc($loc),
+        'END:VEVENT',
+        'END:VCALENDAR',
+    ]);
+}
+
+function bo_booking_create(array $in, array $cfg): array
+{
+    $startUtc = (string) ($in['start_time'] ?? '');
+    $open = bo_booking_open_slots($cfg);
+    if (!in_array($startUtc, $open['slots'], true)) {
+        return ['ok' => false, 'code' => 409, 'error' => 'slot_unavailable'];
+    }
+    $ist = new DateTimeZone('Asia/Kolkata');
+    $dtIst = (new DateTimeImmutable($startUtc))->setTimezone($ist);
+    $now = gmdate('Y-m-d\TH:i:s\Z');
+    try {
+        $bkId = 'BK-' . gmdate('ymd') . '-' . strtoupper(bin2hex(random_bytes(3)));
+    } catch (Throwable) {
+        $bkId = 'BK-' . gmdate('ymd') . '-' . strtoupper(substr(md5(uniqid('', true)), 0, 6));
+    }
+
+    // Create/link CRM lead in 'booked' stage!
+    $lead = bo_crm_save_lead([
+        'Name' => (string) ($in['name'] ?? ''),
+        'Phone' => (string) ($in['phone'] ?? ''),
+        'Email' => (string) ($in['email'] ?? ''),
+        'Destination' => (string) ($in['destination'] ?? ''),
+        'Intake' => $dtIst->format('j M Y, g:i A') . ' IST',
+        'Message' => (string) ($in['message'] ?? ''),
+        'Page' => '/book-consultation',
+        '_status' => 'booked',
+        '_priority' => 'hot',
+        '_follow_up' => $dtIst->format('Y-m-d'),
+        '_actor' => 'Scheduler',
+    ], 'booking');
+
+    $booking = [
+        'id' => $bkId,
+        'lead_id' => $lead['id'] ?? '',
+        'start_utc' => $startUtc,
+        'local_date' => $dtIst->format('Y-m-d'),
+        'local_time' => $dtIst->format('g:i A'),
+        'duration_min' => $open['duration'],
+        'timezone' => 'Asia/Kolkata',
+        'name' => bo_crm_str($in['name'] ?? '', 120),
+        'email' => bo_crm_str($in['email'] ?? '', 160),
+        'phone' => bo_crm_str($in['phone'] ?? '', 40),
+        'destination' => bo_crm_str($in['destination'] ?? '', 80),
+        'message' => bo_crm_str($in['message'] ?? '', 1500),
+        'status' => 'confirmed',
+        'created_at' => $now,
+    ];
+
+    $pdo = bo_crm_pdo();
+    if ($pdo) {
+        try {
+            $stmt = $pdo->prepare('INSERT INTO bookings (id, lead_id, start_utc, local_date, local_time, duration_min, timezone, name, email, phone, destination, message, status, created_at)
+                VALUES (:id, :lead_id, :start_utc, :local_date, :local_time, :duration_min, :timezone, :name, :email, :phone, :destination, :message, :status, :created_at)');
+            $stmt->execute($booking);
+        } catch (Throwable $e) {
+            return ['ok' => false, 'code' => 409, 'error' => 'slot_unavailable'];
+        }
+    } else {
+        $file = bo_bookings_json_path();
+        $fh = @fopen($file, 'c+');
+        if (!$fh) return ['ok' => false, 'code' => 500, 'error' => 'storage_error'];
+        $conflict = false;
+        if (@flock($fh, LOCK_EX)) {
+            $list = json_decode((string) stream_get_contents($fh), true);
+            if (!is_array($list)) $list = [];
+            foreach ($list as $ex) {
+                if (($ex['start_utc'] ?? '') === $startUtc && ($ex['status'] ?? 'confirmed') !== 'cancelled') {
+                    $conflict = true;
+                    break;
+                }
+            }
+            if (!$conflict) {
+                array_unshift($list, $booking);
+                ftruncate($fh, 0);
+                rewind($fh);
+                fwrite($fh, (string) json_encode($list, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+                fflush($fh);
+            }
+            @flock($fh, LOCK_UN);
+        }
+        @fclose($fh);
+        @chmod($file, 0600);
+        if ($conflict) return ['ok' => false, 'code' => 409, 'error' => 'slot_unavailable'];
+    }
+
+    $gcal = bo_booking_gcal_url($booking, $cfg);
+    $ics = bo_booking_ics($booking, $cfg);
+    // Fire instant Telegram + Email alerts
+    $tgMsg = implode("\n", array_filter([
+        'New Consultation Booked!',
+        'When: ' . $dtIst->format('D, j M Y · g:i A') . ' IST',
+        'Name: ' . $booking['name'],
+        'Phone: ' . $booking['phone'],
+        'Email: ' . $booking['email'],
+        $booking['destination'] !== '' ? 'Country: ' . $booking['destination'] : '',
+        $booking['message'] !== '' ? 'Notes: ' . mb_substr($booking['message'], 0, 300) : '',
+        'ID: ' . $bkId . ($lead ? ' (' . $lead['id'] . ')' : ''),
+        'CRM: https://www.boldoverseas.com/admin/',
+    ]));
+    bo_crm_send_telegram_text($tgMsg, $cfg);
+    bo_crm_send_mail(
+        'New Consultation Booked: ' . $booking['name'] . ' (' . $dtIst->format('j M, g:i A') . ' IST)',
+        $tgMsg . "\n\nAdd to Calendar: " . $gcal . "\n",
+        $cfg,
+        $booking['email']
+    );
+
+    return [
+        'ok' => true,
+        'code' => 200,
+        'booking' => array_merge($booking, [
+            'display_when' => $dtIst->format('D, j M Y · g:i A') . ' IST',
+            'gcal_url' => $gcal,
+            'ics_text' => $ics,
+        ]),
+    ];
+}
+
+function bo_booking_update_status(string $id, string $status): bool
+{
+    if (!preg_match('/^BK-\d{6}-[A-F0-9]{6}$/', $id) || !isset(BO_BOOKING_STATUSES[$status])) return false;
+    $pdo = bo_crm_pdo();
+    if ($pdo) {
+        $stmt = $pdo->prepare('UPDATE bookings SET status = :s WHERE id = :id');
+        $stmt->execute([':s' => $status, ':id' => $id]);
+        return $stmt->rowCount() > 0;
+    }
+    $file = bo_bookings_json_path();
+    $fh = @fopen($file, 'c+');
+    if (!$fh) return false;
+    $found = false;
+    if (@flock($fh, LOCK_EX)) {
+        $list = json_decode((string) stream_get_contents($fh), true);
+        if (is_array($list)) {
+            foreach ($list as &$row) {
+                if (($row['id'] ?? '') === $id) {
+                    $row['status'] = $status;
+                    $found = true;
+                    break;
+                }
+            }
+            unset($row);
+            if ($found) {
+                ftruncate($fh, 0);
+                rewind($fh);
+                fwrite($fh, (string) json_encode($list, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+                fflush($fh);
+            }
+        }
+        @flock($fh, LOCK_UN);
+    }
+    @fclose($fh);
+    return $found;
+}
+
+function bo_crm_recent_activity(int $limit = 18): array
+{
+    $pdo = bo_crm_pdo();
+    if ($pdo) {
+        $stmt = $pdo->query('SELECT a.lead_id, a.created_at, a.type, a.actor, a.text, l.name
+            FROM lead_activities a LEFT JOIN leads l ON l.id = a.lead_id
+            ORDER BY a.id DESC LIMIT ' . max(1, min(60, $limit)));
+        return $stmt->fetchAll() ?: [];
+    }
+    $events = [];
+    foreach (bo_crm_list_leads([]) as $l) {
+        foreach (($l['activity'] ?? []) as $a) {
+            $events[] = array_merge($a, ['lead_id' => $l['id'], 'name' => $l['name'] ?: $l['id']]);
+        }
+    }
+    usort($events, static fn(array $a, array $b): int => strcmp((string) ($b['created_at'] ?? ''), (string) ($a['created_at'] ?? '')));
+    return array_slice($events, 0, $limit);
 }

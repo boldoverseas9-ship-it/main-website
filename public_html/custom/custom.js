@@ -264,7 +264,8 @@
             C.whatsapp ? el("a", { class: "bo-btn bo-btn--wa", href: C.whatsapp, target: "_blank", rel: "noopener" }, "WhatsApp us") : null)),
         el("div", { class: "bo-book__form bo-reveal" },
           el("h3", {}, b.formTitle || "Schedule your consultation"),
-          (SITE.calendly && SITE.calendly.url) ? calendlyEmbed(SITE.calendly.url) : bookingWidget())))];
+          bookingWidget(),
+          (SITE.calendly && SITE.calendly.url) ? el("p", { class: "bo-bk__alt" }, "Prefer Calendly? ", el("a", { href: SITE.calendly.url.split("?")[0], target: "_blank", rel: "noopener" }, "Open Calendly →")) : null)))];
   }
 
   // ------------------------------------------------------------ booking form (our own UI; books on Calendly through /api/booking.php)
@@ -385,15 +386,30 @@
           body: JSON.stringify({ start_time: st.slot, name: f.name, email: f.email, phone: f.phone, destination: f.destination || "", message: f.message || "", timezone: TZ, website: f.website || "" }) });
         const j = await r.json().catch(() => ({}));
         if (r.ok && j.ok) {
+          const bk = j.booking || {};
+          const dlIcs = () => {
+            if (!bk.ics_text) return;
+            const blob = new Blob([bk.ics_text], { type: "text/calendar;charset=utf-8" });
+            const url = URL.createObjectURL(blob);
+            const a = el("a", { href: url, download: `bold-overseas-${bk.id || "consultation"}.ics` });
+            document.body.append(a); a.click(); a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+          };
+          const waConfirm = C.whatsapp ? `${C.whatsapp}?text=${encodeURIComponent(`Hi Bold Overseas! I just booked a free consultation (${bk.id || ""}) for ${when}. Name: ${f.name}`)}` : "";
           form.replaceChildren(el("div", { class: "bo-bk__done", role: "status", "data-clarity-mask": "true" },
             el("span", { class: "bo-bk__tick", "aria-hidden": "true" }, "✓"),
             el("h3", {}, "You're booked!"),
-            el("p", {}, when),
-            el("p", { class: "bo-small" }, "A confirmation with the meeting link is on its way to " + f.email + ". Our expert will call you on " + f.phone + " if needed.")));
+            el("p", { class: "bo-bk__when" }, bk.display_when || when),
+            bk.id ? el("p", { class: "bo-small" }, `Ref: ${bk.id} · Free 30-min consultation`) : null,
+            el("p", { class: "bo-small" }, `Our team has been notified immediately and will confirm on ${f.phone} / ${f.email}.`),
+            el("div", { class: "bo-bk__done-acts" },
+              bk.gcal_url ? el("a", { class: "bo-btn bo-btn--dark", href: bk.gcal_url, target: "_blank", rel: "noopener" }, "Add to Google Calendar") : null,
+              bk.ics_text ? el("button", { class: "bo-btn bo-btn--outline", type: "button", onclick: dlIcs }, "Download .ics") : null,
+              waConfirm ? el("a", { class: "bo-btn bo-btn--wa", href: waConfirm, target: "_blank", rel: "noopener" }, "WhatsApp us") : null)));
           try { sessionStorage.setItem("bo-cal-seen", "1"); } catch { /* ignore */ }
           if (!f.website) {
             const safeDest = typeof ANALYTICS.sanitizeDestination === "function" ? ANALYTICS.sanitizeDestination(f.destination) : "unspecified";
-            trackEvent("consultation_booking_success", { destination: safeDest, booking_mode: "calendly_api" }, { onceKey: `booking:${st.slot}` });
+            trackEvent("consultation_booking_success", { destination: safeDest, booking_mode: j.mode || "self_hosted" }, { onceKey: `booking:${st.slot}` });
           }
           if (onDone) onDone();
           return;
@@ -442,7 +458,10 @@
           el("p", { class: "bo-lead" }, c.scheduleText),
           el("ul", { class: "bo-cal__points" }, (c.schedulePoints || ["Free 30-minute one-on-one Google Meet call", "Country, course and university shortlist", "Visa and funding questions answered"]).map((t) => el("li", {}, t)))),
         el("div", { class: "bo-cal__card bo-reveal" },
-          calUrl ? calendlyEmbed(calUrl) : el("div", { class: "bo-bk-card" }, el("h3", {}, "Schedule your consultation"), bookingWidget()))));
+          el("div", { class: "bo-bk-card" },
+            el("h3", {}, "Schedule your consultation"),
+            bookingWidget(),
+            calUrl ? el("p", { class: "bo-bk__alt" }, "Prefer Calendly? ", el("a", { href: calUrl.split("?")[0], target: "_blank", rel: "noopener" }, "Open Calendly →")) : null))));
   }
   function calendlyPopup() {
     const cfg = SITE.calendly || {};
@@ -456,7 +475,7 @@
           el("h2", { id: "bo-calpop-title" }, cfg.popupTitle || "Book a Consultation"),
           el("p", {}, cfg.popupText || "Connect with our experts to plan your global future."),
           el("button", { class: "bo-calpop__close", type: "button", "aria-label": "Close", onclick: () => dlg.close() }, "×")),
-        el("div", { class: "bo-calpop__body" }, cfg.url ? calendlyEmbed(cfg.url, true) : bookingWidget({ compact: true })),
+        el("div", { class: "bo-calpop__body" }, bookingWidget({ compact: true })),
         el("p", { class: "bo-calpop__foot" }, "Prefer to talk now? ",
           el("a", { href: C.phoneHref }, C.phone),
           C.whatsapp ? [" · ", el("a", { href: C.whatsapp, target: "_blank", rel: "noopener" }, "WhatsApp us")] : null));

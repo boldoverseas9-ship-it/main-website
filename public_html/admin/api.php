@@ -72,6 +72,10 @@ if ($method === 'GET') {
     api_out(200, [
         'ok' => true,
         'leads' => bo_crm_list_leads([]),
+        'bookings' => bo_booking_list(),
+        'bookingStatuses' => BO_BOOKING_STATUSES,
+        'bookingConfig' => $cfg['booking'],
+        'recentActivity' => bo_crm_recent_activity(18),
         'statuses' => BO_CRM_STATUSES,
         'priorities' => BO_CRM_PRIORITIES,
         'docs' => BO_CRM_DOCS,
@@ -202,6 +206,49 @@ if ($action === 'change_password') {
     $cfg['admin_password_hash'] = password_hash($nextPw, PASSWORD_DEFAULT);
     if (!bo_crm_write_config($cfg)) api_out(500, ['ok' => false, 'error' => 'Could not save new password.']);
     session_regenerate_id(true);
+    api_out(200, ['ok' => true]);
+}
+
+if ($action === 'update_booking_status') {
+    $id = (string) ($in['id'] ?? '');
+    $st = (string) ($in['status'] ?? '');
+    if (!bo_booking_update_status($id, $st)) api_out(404, ['ok' => false, 'error' => 'booking_not_found']);
+    api_out(200, ['ok' => true, 'id' => $id, 'status' => $st]);
+}
+
+if ($action === 'update_booking_config') {
+    $bc = is_array($in['booking'] ?? null) ? $in['booking'] : [];
+    $days = array_values(array_unique(array_filter(array_map('intval', (array) ($bc['weekdays'] ?? [1,2,3,4,5,6])), static fn(int $d): bool => $d >= 1 && $d <= 7)));
+    if (!$days) $days = [1, 2, 3, 4, 5];
+    $blockedRaw = (array) ($bc['blocked_dates'] ?? []);
+    $blocked = [];
+    foreach ($blockedRaw as $bd) {
+        $s = trim((string) $bd);
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $s) && !in_array($s, $blocked, true)) $blocked[] = $s;
+    }
+    $startH = max(6, min(20, (int) ($bc['start_hour'] ?? 10)));
+    $endH = max($startH + 1, min(22, (int) ($bc['end_hour'] ?? 19)));
+    $cfg['booking'] = [
+        'enabled' => true,
+        'days_ahead' => max(3, min(30, (int) ($bc['days_ahead'] ?? 14))),
+        'slot_minutes' => in_array((int) ($bc['slot_minutes'] ?? 30), [15, 30, 45, 60], true) ? (int) $bc['slot_minutes'] : 30,
+        'start_hour' => $startH,
+        'end_hour' => $endH,
+        'weekdays' => $days,
+        'blocked_dates' => array_slice($blocked, 0, 60),
+        'meeting_label' => bo_crm_str($bc['meeting_label'] ?? 'Google Meet / Phone Call', 80),
+        'meeting_link' => filter_var(trim((string) ($bc['meeting_link'] ?? '')), FILTER_VALIDATE_URL) ? trim((string) $bc['meeting_link']) : '',
+    ];
+    if (!bo_crm_write_config($cfg)) api_out(500, ['ok' => false, 'error' => 'Could not save booking settings.']);
+    api_out(200, ['ok' => true, 'bookingConfig' => $cfg['booking']]);
+}
+
+if ($action === 'test_telegram') {
+    if (trim((string) ($cfg['telegram_bot_token'] ?? '')) === '' || trim((string) ($cfg['telegram_chat_id'] ?? '')) === '') {
+        api_out(422, ['ok' => false, 'error' => 'Telegram Bot Token and Chat ID are not configured in ../bo_private/crm-config.php yet.']);
+    }
+    $ok = bo_crm_send_telegram_text("Bold Overseas CRM test alert\nEverything is connected! New leads & bookings will ping here immediately.", $cfg);
+    if (!$ok) api_out(502, ['ok' => false, 'error' => 'Telegram API rejected the request. Check your token & chat ID.']);
     api_out(200, ['ok' => true]);
 }
 

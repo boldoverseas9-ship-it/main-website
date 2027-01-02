@@ -103,7 +103,59 @@ if ($method === 'GET') check_rate_limit('get', 60, 60);
 else check_rate_limit('post', 8, 600);
 
 $token = trim((string) $cfg['token']);
-if ($token === '' || strpos($token, 'PASTE_') === 0) out(200, ['configured' => false]);
+if ($token === '' || strpos($token, 'PASTE_') === 0) {
+    // No Calendly API token -> run our OWN unlimited Self-Hosted Consultation Scheduler (synced with CRM + Email + Telegram)!
+    require_once __DIR__ . '/crm_store.php';
+    $crmCfg = bo_crm_config();
+    if ($method === 'GET') {
+        $open = bo_booking_open_slots($crmCfg);
+        out(200, [
+            'configured' => true,
+            'mode' => 'self_hosted',
+            'timezone' => 'Asia/Kolkata',
+            'duration' => $open['duration'],
+            'meeting_label' => (string) ($crmCfg['booking']['meeting_label'] ?? 'Google Meet / Phone Call'),
+            'slots' => $open['slots'],
+        ]);
+    }
+    // POST: reserve slot atomically, create CRM lead, fire Email + Telegram alerts
+    $contentType = strtolower((string) ($_SERVER['CONTENT_TYPE'] ?? ''));
+    if ($contentType !== '' && strpos($contentType, 'application/json') === false) {
+        out(415, ['ok' => false, 'error' => 'unsupported_media_type']);
+    }
+    $rawBody = (string) file_get_contents('php://input', false, null, 0, 16385);
+    if (strlen($rawBody) > 16384) out(413, ['ok' => false, 'error' => 'payload_too_large']);
+    $in = json_decode($rawBody, true);
+    if (!is_array($in)) $in = [];
+    if (!empty($in['website'])) out(200, ['ok' => true, 'mode' => 'self_hosted']);
+    $clip = static function ($v, int $n): string {
+        $s = preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/u', '', trim((string) $v));
+        return mb_substr((string) $s, 0, $n);
+    };
+    $name = $clip($in['name'] ?? '', 120);
+    $email = $clip($in['email'] ?? '', 160);
+    $phone = $clip($in['phone'] ?? '', 40);
+    $phoneDigits = preg_replace('/\D+/', '', $phone);
+    $start = (string) ($in['start_time'] ?? '');
+    if (
+        $name === '' ||
+        !filter_var($email, FILTER_VALIDATE_EMAIL) ||
+        strlen((string) $phoneDigits) < 7 || strlen((string) $phoneDigits) > 20 ||
+        !preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/', $start)
+    ) {
+        out(422, ['ok' => false, 'error' => 'invalid']);
+    }
+    $res = bo_booking_create([
+        'name' => $name,
+        'email' => $email,
+        'phone' => $phone,
+        'destination' => $clip($in['destination'] ?? '', 80),
+        'message' => $clip($in['message'] ?? '', 1500),
+        'start_time' => $start,
+    ], $crmCfg);
+    if (!$res['ok']) out((int) ($res['code'] ?? 409), ['ok' => false, 'error' => $res['error']]);
+    out(200, ['ok' => true, 'mode' => 'self_hosted', 'start_time' => $start, 'booking' => $res['booking']]);
+}
 
 function cal(string $method, string $path, string $token, ?array $body = null): array
 {

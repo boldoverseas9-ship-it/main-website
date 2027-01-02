@@ -141,37 +141,11 @@ if ($savedLead !== null) {
     bo_crm_send_telegram($savedLead, $crmCfg);
 }
 
-$recipients = array_values(array_filter(array_map('trim', (array) ($crmCfg['notify_emails'] ?? ['boldoverseas9@gmail.com', 'sheshiprem@boldoverseas.com']))));
-if (count($recipients) === 0) {
-    $recipients = ['boldoverseas9@gmail.com', 'sheshiprem@boldoverseas.com'];
-}
 $leadIdLine = $savedLead ? ('Lead ID: ' . $savedLead['id'] . "\n") : '';
-$subject = '=?UTF-8?B?' . base64_encode($subjectRaw . ($savedLead ? ' [' . $savedLead['id'] . ']' : '')) . '?=';
+$subjectRawWithId = $subjectRaw . ($savedLead ? ' [' . $savedLead['id'] . ']' : '');
 $body = "New enquiry from boldoverseas.com:\n\n" . $leadIdLine . implode("\n", $lines) . "\n\nSubmitted: " . gmdate('Y-m-d H:i:s') . " UTC\nCRM: https://www.boldoverseas.com/admin/\n";
-$headers = [
-    'MIME-Version: 1.0',
-    'Content-Type: text/plain; charset=UTF-8',
-    'From: Bold Overseas Website <no-reply@boldoverseas.com>',
-    'X-Mailer: BoldOverseasPHP',
-];
-if ($replyTo !== '' && !preg_match('/[\r\n]/', $replyTo)) {
-    $headers[] = 'Reply-To: ' . $replyTo;
-}
-
-$headerStr = implode("\r\n", $headers);
 // 3. Send separately with aligned envelope sender (Return-Path) so SPF + DMARC pass once GoDaddy SPF includes _spf.mail.hostinger.com
-$anySent = false;
-foreach ($recipients as $to) {
-    $sent = @mail($to, $subject, $body, $headerStr, '-fno-reply@boldoverseas.com');
-    if (!$sent) {
-        $sent = @mail($to, $subject, $body, $headerStr);
-    }
-    if ($sent) {
-        $anySent = true;
-    } else {
-        error_log('Bold Overseas contact.php mail() returned false for ' . $to);
-    }
-}
+$anySent = bo_crm_send_mail($subjectRawWithId, $body, $crmCfg, $replyTo);
 if ($savedOk || $anySent) {
     out(200, ['ok' => true, 'success' => true, 'saved' => $savedOk, 'emailed' => $anySent]);
 }

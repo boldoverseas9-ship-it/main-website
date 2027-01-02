@@ -498,6 +498,13 @@ footer[data-framer-name="Footer"] > :not([data-bo]) { display: none !important; 
 .bo-cal__frame { display: block !important; width: 100% !important; min-width: 100% !important; height: 700px; border: 0; }
 .bo-cal__frame--compact { height: min(580px, calc(100dvh - 240px)); }
 .bo-cal__card .bo-small, .bo-book__form .bo-small { padding: 0 12px 16px; }
+.bo-bk__alt { text-align: center; margin: 12px 0 0; font: 500 13px/1.4 var(--bo-font); color: var(--bo-ink-2); }
+.bo-bk__alt a { color: var(--bo-navy); font-weight: 700; text-decoration: none; border-bottom: 1px solid rgba(11, 59, 122, .28); }
+.bo-bk__when { font: 800 17px/1.35 var(--bo-font); color: var(--bo-navy); margin: 4px 0 10px; }
+.bo-bk__done-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 16px; }
+.bo-bk__done-acts .bo-btn { padding: 11px 18px; font-size: 13px; }
+.bo-btn--outline { background: #fff; color: var(--bo-navy); border: 1.5px solid rgba(11, 59, 122, .24); }
+.bo-btn--outline:hover { background: var(--bo-soft); border-color: var(--bo-navy); }
 
 /* ---------- 7-second Calendly pop-up ---------- */
 .bo-calpop { width: min(560px, calc(100vw - 24px)); max-width: none; max-height: calc(100dvh - 24px); padding: 0; border: 0; border-radius: 24px; overflow: hidden; font-family: var(--bo-font); box-shadow: 0 40px 100px -30px rgba(0, 0, 0, .6); }
