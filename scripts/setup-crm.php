@@ -40,6 +40,7 @@ $config = "<?php\n// Bold Overseas private CRM configuration — DO NOT upload i
         'telegram_bot_token' => $tgToken,
         'telegram_chat_id' => $tgChat,
         'notify_emails' => ['boldoverseas9@gmail.com', 'sheshiprem@boldoverseas.com'],
+        'team' => ['Founder'],
     ], true)
     . ";\n";
 
