@@ -28,6 +28,10 @@ DirectorySlash Off
   # 0. Never rewrite API endpoints
   RewriteRule ^api/ - [L]
 
+  # Mark /stories* for X-Robots-Tag noindex, follow (prevents indexing template layout until real stories arrive)
+  RewriteCond %{REQUEST_URI} ^/stories(?:/|$) [NC]
+  RewriteRule ^ - [E=BO_NOINDEX_STORY:1]
+
   # 0b. Content negotiation for AI agents: serve lightweight Markdown (~4 KB) on homepage
   #     only when client explicitly requests Accept: text/markdown. Normal browsers get HTML.
   RewriteCond %{HTTP_ACCEPT} text/markdown [NC]
@@ -123,6 +127,7 @@ DirectorySlash Off
   <FilesMatch "^(404\.html|booking\.php|contact\.php|mcp\.php)$">
     Header set X-Robots-Tag "noindex, nofollow"
   </FilesMatch>
+  Header always set X-Robots-Tag "noindex, follow" env=BO_NOINDEX_STORY
 
   # Advertise AI/agent resources (RFC 8288 Link header) and vary cache by Accept for Markdown negotiation
   <Files "index.html">

@@ -545,11 +545,41 @@
     if (!items.some((i) => i.href === "/stories")) {
       items.unshift({ after: "Destinations", text: "Stories", href: "/stories" });
     }
+    // First remove stale clones once Framer hydrates native links (prevents duplicate Destinations/Stories on /stories)
+    for (const cloneBox of $$("[data-bo-nav]")) {
+      const label = (cloneBox.dataset.boNav || "").toLowerCase();
+      const navRoot = cloneBox.closest("nav") || cloneBox.parentElement;
+      if (!navRoot) continue;
+      const hasNative = [...navRoot.querySelectorAll("a:not([data-bo-nav-clone])")].some(
+        (el) => el.textContent.trim().toLowerCase() === label
+      );
+      if (hasNative) cloneBox.remove();
+    }
+    // Also remove duplicate clones with identical label inside the same navRoot
+    for (const navRoot of $$("nav, [data-framer-name*='Menu']")) {
+      const seen = new Set();
+      for (const cloneBox of navRoot.querySelectorAll("[data-bo-nav]")) {
+        const key = (cloneBox.dataset.boNav || "").toLowerCase();
+        if (seen.has(key)) cloneBox.remove();
+        else seen.add(key);
+      }
+    }
     for (const item of items) {
       for (const a of $$("nav a, a[data-framer-name*='Menu'], [data-framer-name*='Menu'] a")) {
         if (a.textContent.trim() !== item.after) continue;
+        if (a.hasAttribute("data-bo-nav-clone")) continue; // never clone off another clone
         const navRoot = a.closest("nav") || a.parentElement?.parentElement;
-        if (navRoot && navRoot.querySelector(`a[href="${item.href}"]:not([data-bo-nav-clone])`) && !navRoot.querySelector(`[data-bo-nav="${item.text}"]`)) continue;
+        if (navRoot && navRoot.querySelector(`[data-bo-nav="${item.text}"]`)) continue;
+        if (navRoot) {
+          const alreadyThere = [...navRoot.querySelectorAll("a:not([data-bo-nav-clone])")].some((el) => {
+            if (el.textContent.trim().toLowerCase() === item.text.toLowerCase()) return true;
+            try {
+              const href = el.getAttribute("href") || "";
+              return href && new URL(href, location.href).pathname.replace(/\/+$/, "") === item.href;
+            } catch { return false; }
+          });
+          if (alreadyThere) continue;
+        }
         const box = a.parentElement;
         if (!box || box.nextElementSibling?.dataset?.boNav === item.text) continue;
         const clone = box.cloneNode(true);
@@ -967,6 +997,12 @@
         a.setAttribute("tabindex", "0");
         if (!a.getAttribute("aria-label")) a.setAttribute("aria-label", "Open navigation menu");
       }
+    }
+    // Keep /stories* at noindex, follow even if Framer hydration rewrites <meta name="robots">
+    if (/^\/stories(?:\/|$)/.test(location.pathname.replace(/\/+$/, "") || "/")) {
+      let rm = document.querySelector('meta[name="robots"]');
+      if (!rm) { rm = document.createElement("meta"); rm.name = "robots"; document.head.appendChild(rm); }
+      if (rm.content !== "noindex, follow") rm.content = "noindex, follow";
     }
     const heroQ = $(".framer-1qkk6kn h4");
     if (heroQ && heroQ.getAttribute("aria-level") !== "2") {
